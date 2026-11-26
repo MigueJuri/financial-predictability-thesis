@@ -50,9 +50,8 @@ F = 252 / tau_f * (cs[t_idx + 1 + tau_f] - cs[t_idx + 1])
 
 # %%
 with plt.rc_context(DIAGRAM_RC):
-    fig = plt.figure(figsize=(W, 0.88 * W))
-    gs = fig.add_gridspec(2, 2, height_ratios=[1, 1.05], width_ratios=[1.3, 1])
-    fig.get_layout_engine().set(h_pad=0.12, w_pad=0.12, hspace=0.08, wspace=0.06)
+    fig = plt.figure(figsize=(W, 0.8 * W))
+    gs = fig.add_gridspec(2, 2, height_ratios=[0.9, 1.1], width_ratios=[1.25, 1])
 
     # (a) Serie y ventanas
     ax = fig.add_subplot(gs[0, :])
@@ -69,46 +68,46 @@ with plt.rc_context(DIAGRAM_RC):
     ax.axhline(0, color="k", lw=0.6)
     ax.axvline(t0 + 0.5, color="k", ls="--", lw=0.8)
     ymax, ymin = xs.max(), xs.min()
-    ax.set_ylim(ymin * 2.6 - 0.4, ymax * 1.9 + 0.9)
+    ax.set_ylim(ymin * 2.3 - 0.3, ymax * 1.3 + 0.5)
 
-    ya = ymin * 1.45 - 0.2
+    ya = ymin * 1.3 - 0.1
     ax.annotate("", xy=(t0 - tp + 0.5, ya), xytext=(t0 + 0.5, ya),
                 arrowprops=dict(arrowstyle="<->", color=C_M, lw=1.0))
-    ax.text(t0 - 1.0, ya - 0.3, r"ventana retrospectiva: $\tau_p$ pasos",
+    ax.text(t0 - 0.3, ya - 0.25, r"ventana retrospectiva: $\tau_p$ pasos",
             color=C_M, ha="right", va="top")
     ax.annotate("", xy=(t0 + 0.5, ya), xytext=(t0 + tf + 0.5, ya),
                 arrowprops=dict(arrowstyle="<->", color=C_F, lw=1.0))
-    ax.text(t0 + 2.0, ya - 0.3, r"horizonte futuro: $\tau_f$ pasos",
+    ax.text(t0 + 1.3, ya - 0.25, r"horizonte futuro: $\tau_f$ pasos",
             color=C_F, ha="left", va="top")
-    ax.text(t0 + 1.2, ymax * 1.45 + 0.3, r"$t$", ha="left", va="bottom")
-    ax.set_xlabel("Tiempo", labelpad=6)
+    ax.text(t0 + 0.9, ymax, r"$t$", ha="left", va="bottom")
+    ax.set_xlabel("Tiempo")
     ax.set_ylabel(r"$x_t$")
     ax.set_xticks([])
     ax.set_yticks([])
     ax.grid(False)
-    ax.set_title(r"(a) Partición en cada instante $t$: predictor y objetivo", loc="left", pad=10)
+    ax.set_title(r"(a) Partición en cada instante $t$: predictor y objetivo", loc="left")
 
     # (b) Ventana deslizante -> pares
     ax2 = fig.add_subplot(gs[1, 0])
     ax2.axis("off")
-    ax2.set_title(r"(b) Desplazando $t$: pares $(M_t, F_t)$", loc="left", pad=10)
+    ax2.set_title(r"(b) Desplazando $t$: pares $(M_t, F_t)$", loc="left")
     tp2, tf2, L = 8, 5, 22
     for r, tt in enumerate([9, 10, 11]):
-        y = 3.2 - r * 1.3
+        y = 3.4 - r * 1.2
         for c in range(L):
             col = C_M if tt - tp2 < c <= tt else (C_F if tt < c <= tt + tf2 else "#EEF0F2")
             ax2.add_patch(Rectangle((c, y), 0.92, 0.7, fc=col, ec="white", lw=0.5))
-        ax2.text(-0.8, y + 0.35, [r"$t$", r"$t+1$", r"$t+2$"][r], ha="right", va="center")
-        ax2.text(L + 0.9, y + 0.35,
+        ax2.text(-0.4, y + 0.35, [r"$t$", r"$t+1$", r"$t+2$"][r], ha="right", va="center")
+        ax2.text(L + 0.4, y + 0.35,
                  [r"$(M_t,F_t)$", r"$(M_{t+1},F_{t+1})$", r"$(M_{t+2},F_{t+2})$"][r],
                  va="center")
-    ax2.text(L / 2, -0.2, r"$\vdots$", ha="center", va="center")
-    ax2.add_patch(Rectangle((0, 4.5), 1, 0.4, fc=C_M, ec="none"))
-    ax2.text(1.6, 4.7, r"$M$ (predictor)", va="center")
-    ax2.add_patch(Rectangle((15, 4.5), 1, 0.4, fc=C_F, ec="none"))
-    ax2.text(16.6, 4.7, r"$F$ (objetivo)", va="center")
+    ax2.text(L / 2, 0.0, r"$\vdots$", ha="center", va="center")
+    ax2.add_patch(Rectangle((0, 4.3), 1, 0.35, fc=C_M, ec="none"))
+    ax2.text(1.5, 4.47, r"$M$ (predictor)", va="center")
+    ax2.add_patch(Rectangle((16, 4.3), 1, 0.35, fc=C_F, ec="none"))
+    ax2.text(17.5, 4.47, r"$F$ (objetivo)", va="center")
     ax2.set_xlim(-4, 36)
-    ax2.set_ylim(-1.0, 5.2)
+    ax2.set_ylim(-0.6, 4.9)
 
     # (c) Dispersión y recta de Pearson
     ax3 = fig.add_subplot(gs[1, 1])
@@ -122,9 +121,7 @@ with plt.rc_context(DIAGRAM_RC):
     ax3.set_xlabel(r"$M_t(\tau_p)$")
     ax3.set_ylabel(r"$F_t(\tau_f)$")
     ax3.grid(False)
-    ax3.set_title("(c) Correlación de Pearson", loc="left", pad=10)
-    ax3.set_xlabel(r"$M_t(\tau_p)$", labelpad=6)
-    ax3.set_ylabel(r"$F_t(\tau_f)$", labelpad=6)
+    ax3.set_title("(c) Correlación de Pearson", loc="left")
 
     fig.savefig(FIG_DIR / "momentum_pearson.pdf")
 plt.show()
