@@ -127,7 +127,8 @@ target_by_lag = {
 fig = plot_scatter_grid(
     feature_by_lag, target_by_lag,
     feature_label=r"$\tau_p=$", target_label=r"$\tau_f= $",
-    feature_format=lambda k: f"{k}d", target_format=lambda k: f"{k}d",
+    feature_format=lambda k: f"{k / TRADING_DAYS:.2f} años",
+    target_format=lambda k: f"{k / TRADING_DAYS:.2f} años",
 )
 fig.savefig(FIG_DIR / "momentum_volatility_spy_scatter_grid.pdf")
 
