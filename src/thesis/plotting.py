@@ -779,7 +779,17 @@ def plot_sector_reordered_matrix(
     else:
         orden = common.tolist()
 
-    ordered_matrix = matrix.reindex(index=orden, columns=orden)
+    ordered_matrix = matrix.reindex(index=orden, columns=orden).astype(float)
+
+    # La diagonal (un activo contra sí mismo) no es informativa: se deja en
+    # blanco y no entra en la escala, cuyo máximo es el de los pares reales.
+    datos = ordered_matrix.to_numpy(dtype=float, copy=True)
+    np.fill_diagonal(datos, np.nan)
+    ordered_matrix = pd.DataFrame(datos, index=orden, columns=orden)
+    if isinstance(cmap, str):
+        cmap = plt.get_cmap(cmap)
+    cmap = cmap.copy()
+    cmap.set_bad("white")
 
     # Escala medida: se ignoran los NaN de la diagonal.
     valores = ordered_matrix.to_numpy(dtype=float)
