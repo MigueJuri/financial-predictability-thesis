@@ -10,7 +10,7 @@ def test_cycle_matches_style():
 
 
 def test_cmaps_registered():
-    for name in ("thesis_seq", "thesis_div", "thesis_time"):
+    for name in ("thesis_seq", "thesis_seq_rose", "thesis_div", "thesis_time"):
         assert name in mpl.colormaps
 
 

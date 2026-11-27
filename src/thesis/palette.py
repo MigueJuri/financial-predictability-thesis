@@ -72,6 +72,11 @@ CMAP_SEQ = LinearSegmentedColormap.from_list(
     "thesis_seq", ["#EAF1F8", "#A9C4E0", BLUE, BLUE_DARK, "#1B2F4A"]
 )
 
+#: Secuencial claro → rojo oscuro (matrices de correlación de Pearson).
+CMAP_SEQ_ROSE = LinearSegmentedColormap.from_list(
+    "thesis_seq_rose", ["#FCEBED", "#F6B3BB", ROSE, ROSE_DARK, "#5C1F28"]
+)
+
 #: Secuencial azul → rosa (variable temporal en scatters coloreados por fecha).
 CMAP_TIME = LinearSegmentedColormap.from_list(
     "thesis_time", [BLUE_DARK, BLUE, ROSE, ROSE_DARK]
@@ -82,7 +87,7 @@ def register() -> None:
     """Registra los mapas de color para usarlos por nombre (``cmap="thesis_div"``)."""
     import matplotlib as mpl
 
-    for cm in (CMAP_DIV, CMAP_SEQ, CMAP_TIME):
+    for cm in (CMAP_DIV, CMAP_SEQ, CMAP_SEQ_ROSE, CMAP_TIME):
         try:
             mpl.colormaps.register(cm)
         except ValueError:  # ya registrado
