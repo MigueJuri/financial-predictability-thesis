@@ -696,7 +696,7 @@ fig.savefig(FIG_DIR / "mi_sp500_cluster_sector_summary.pdf")
 # no al mismo valor numérico: Pearson e información mutua tienen unidades
 # distintas y cada barra de color etiqueta las suyas.  Lo comparable entre
 # ambos cuadernos es el patrón de los bloques, no la magnitud.
-CMAP_COMPARABLE = "thesis_seq"
+CMAP_COMPARABLE = "thesis_seq_rose"
 
 fig = plot_sector_reordered_matrix(
     mi_matrix,
