@@ -684,6 +684,8 @@ def plot_sector_reordered_matrix(
     cluster_labels_visible: bool = True,
     xlabel: str = "Clusters",
     order: list[str] | None = None,
+    cbar_fontsize: float | None = None,
+    cbar_fraction: float = 0.15,
 ) -> plt.Figure | None:
     """Muestra únicamente la matriz reordenada y su barra de color.
 
@@ -726,6 +728,12 @@ def plot_sector_reordered_matrix(
         sean comparables fila a fila.
     cmap : str
         Paleta; por defecto ``thesis_seq`` para compartir entre métricas.
+    cbar_fontsize : float, opcional
+        Tamaño de fuente de los ticks y la etiqueta de la barra de color;
+        por defecto el del estilo.
+    cbar_fraction : float
+        Fracción del ancho que ocupa la barra de color (como en
+        ``Figure.colorbar``); menor valor deja más lugar a la matriz.
     Returns
     -------
     Optional[plt.Figure]
@@ -789,7 +797,12 @@ def plot_sector_reordered_matrix(
         vmin=vmin,
         vmax=vmax,
     )
-    fig.colorbar(im, ax=ax, label=cbar_label, shrink=0.9, pad=0.01)
+    cbar = fig.colorbar(
+        im, ax=ax, label=cbar_label, shrink=0.9, pad=0.01, fraction=cbar_fraction
+    )
+    if cbar_fontsize is not None:
+        cbar.ax.tick_params(labelsize=cbar_fontsize)
+        cbar.set_label(cbar_label, fontsize=cbar_fontsize)
     ax.set_xticks([])
     ax.set_yticks([])
     ax.grid(False)

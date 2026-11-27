@@ -718,7 +718,9 @@ fig = plot_sector_reordered_matrix(
     cbar_label="MI (nats)",
     cluster_labels_visible=False,
     separator_color=None,
-    figsize=(0.49 * W, 0.42 * W),
+    figsize=(0.49 * W, 0.46 * W),
+    cbar_fontsize=9,
+    cbar_fraction=0.05,
 )
 fig.savefig(FIG_DIR / "mi_sp500_leaf_order_matrix_half.pdf")
 
