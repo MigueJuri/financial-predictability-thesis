@@ -51,6 +51,7 @@ axes.axisbelow        : True
 axes.titlepad         : 6
 axes.labelpad         : 4
 axes.xmargin          : 0.01
+## Paleta: Tol Bright; mismos hex que src/thesis/palette.py (BLUE, ROSE, GREEN, YELLOW, CYAN, PURPLE, GREY).
 axes.prop_cycle       : cycler('color', ['4477AA', 'EE6677', '228833', 'CCBB44', '66CCEE', 'AA3377', 'BBBBBB'])
 
 axes.grid             : True

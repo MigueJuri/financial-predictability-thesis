@@ -10,6 +10,7 @@
 # %%
 from pathlib import Path
 
+from thesis import palette as pal
 import matplotlib.pyplot as plt
 from matplotlib.patches import Circle, FancyArrowPatch, FancyBboxPatch
 
@@ -32,13 +33,13 @@ DIAGRAM_RC = {"font.size": 10.95}
 C = {
     "cell_bg": "#F8FAFC",
     "cell_edge": "#BDC3C7",
-    "forget_bg": "#FFF4DC",
+    "forget_bg": "#F6F1D2",
     "input_bg": "#E6F2E6",
     "output_bg": "#E3EEF9",
-    "sigm": "#0056B3",
-    "tanh": "#D97724",
+    "sigm": pal.BLUE,
+    "tanh": pal.ROSE,
     "op": "#2B303A",
-    "state": "#1C3B5E",
+    "state": "#2F5580",
     "hidden": "#228833",
     "arrow": "#2B303A",
 }

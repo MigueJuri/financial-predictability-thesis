@@ -197,9 +197,8 @@ CONFIG: dict[str, Any] = {
 # ## Métricas del experimento
 #
 # ``metrics_df`` resume las magnitudes ya calculadas en las celdas
-# anteriores (no se recalcula nada): la correlación de la ventana única, el
-# máximo de la matriz de correlación momentum/volatilidad–retorno futuro y
-# el promedio cross-sectional por sector.
+# anteriores (no se recalcula nada): la correlación de la ventana única y el
+# máximo de la matriz de correlación momentum/volatilidad–retorno futuro.
 
 metrics_df = pd.DataFrame(
     [
@@ -207,7 +206,6 @@ metrics_df = pd.DataFrame(
             "model": "Momentum-Volatilidad",
             "pearson_corr": float(pearson_corr),
             "max_corr_matrix": float(np.nanmax(sharpe_corr_matrix)),
-            "mean_avg_corr": float(np.nanmean(avg_corr.to_numpy())),
         }
     ]
 )

@@ -362,7 +362,7 @@ def plot_pe_scatter_grid(
     for ax, tau, data in zip(flat, taus, frames):
         scatter = ax.scatter(
             data["f"], data["y"],
-            c=mdates.date2num(data.index), cmap="viridis",
+            c=mdates.date2num(data.index), cmap="thesis_time",
             vmin=vmin, vmax=vmax, s=2, alpha=0.6,
         )
         ax.axhline(0, color="black", lw=0.8, alpha=0.6)
@@ -393,7 +393,7 @@ plt.show()
 
 for tau_f in (126, 504):
     pearson_corr = plot_feature_boxplots(
-        log_pe_daily_shifted, fwd_by_tau[tau_f],
+        log_pe_daily_shifted, forward_return(log_price, tau_f),
         n_quantiles=10,
         x_axis="bins",
         show_cumulative=True,

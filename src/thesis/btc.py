@@ -30,6 +30,7 @@ import requests
 import statsmodels.formula.api as smf
 from scipy.signal import find_peaks
 
+from thesis import palette as pal
 from thesis.config import DATA_DIR
 
 #: Columnas canónicas del OHLCV diario de BTC (minúsculas, como en Bitstamp).
@@ -88,7 +89,7 @@ BTC_BOTTOMS: tuple[str, ...] = (
 MTGOX_PEAK_DATE: str = "2011-06-08"
 MTGOX_PEAK_CLOSE: float = 31.90
 
-_QUANTILE_COLORS: dict[float, str] = {0.10: "green", 0.50: "blue", 0.90: "red"}
+_QUANTILE_COLORS: dict[float, str] = {0.10: pal.GREEN, 0.50: pal.BLUE, 0.90: pal.ROSE}
 _QUANTILE_STYLES: dict[float, str] = {0.10: "--", 0.50: "-.", 0.90: "--"}
 
 
@@ -761,7 +762,7 @@ def plot_btc_quantreg(
     for i, halving_date in enumerate(halving_dates):
         ax1.axvline(
             halving_date,
-            color="purple",
+            color=pal.PURPLE,
             linestyle=":",
             alpha=0.7,
             linewidth=1.5,
@@ -771,7 +772,7 @@ def plot_btc_quantreg(
     for i, peak_date in enumerate(peak_dates):
         ax1.axvline(
             peak_date,
-            color="green",
+            color=pal.GREEN,
             linestyle="--",
             alpha=0.7,
             linewidth=1.5,
@@ -781,7 +782,7 @@ def plot_btc_quantreg(
     for i, bottom_date in enumerate(bottom_dates):
         ax1.axvline(
             bottom_date,
-            color="red",
+            color=pal.ROSE,
             linestyle="-.",
             alpha=0.5,
             linewidth=1.5,

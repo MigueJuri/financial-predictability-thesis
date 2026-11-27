@@ -72,6 +72,7 @@ _SRC = _ROOT / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
+from thesis import palette as pal
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -130,14 +131,14 @@ price2 = np.exp((np.log(price1) - spread) / beta)
 #   $\mu = 0$ como referencia.
 fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(W, 0.75 * W), sharex=True)
 
-ax1.plot(time_axis, price1, label="Activo A", color="navy")
-ax1.plot(time_axis, price2, label="Activo B", color="darkorange")
+ax1.plot(time_axis, price1, label="Activo A", color=pal.BLUE)
+ax1.plot(time_axis, price2, label="Activo B", color=pal.ROSE)
 ax1.set_ylabel("Precio")
 ax1.set_yscale("log")
 ax1.legend()
 ax1.grid(True, alpha=0.3)
 
-ax2.plot(time_axis, spread, label="Proceso OU", color="teal")
+ax2.plot(time_axis, spread, label="Proceso OU", color=pal.CYAN)
 ax2.axhline(mu_ou, linestyle="--", label=r"$\alpha$", color="black", alpha=0.5)
 ax2.set_xlabel("Tiempo")
 ax2.set_ylabel("Spread")

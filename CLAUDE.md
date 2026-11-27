@@ -57,6 +57,9 @@ python3 scripts/df_peek.py <ruta.csv|parquet>
     ancho distinto de `W` para figuras a ancho completo.
   - Sin `dpi=`, sin `bbox_inches="tight"`, sin `fontsize=`/`fontweight=`
     hardcodeados; guardar en `.pdf`.
+  - Colores: nunca literales; usar `from thesis import palette as pal`
+    (`pal.BLUE`, `pal.ROSE`, …, `pal.categorical(n)`, mapas `thesis_seq`,
+    `thesis_div`, `thesis_time`). Azul = serie principal, rosa = contraste.
   - Texto compatible con `usetex`: escapar `% _ & #` (p. ej. `r"Retorno (\%)"`).
   - Personalizar solo in situ (`plt.rc_context`, kwargs, `ax.set_*`); las
     funciones de `src/` aceptan `figsize=None` y devuelven `fig`/`axes`.

@@ -34,6 +34,8 @@ import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 
+from thesis import palette as pal
+
 from thesis.config import DATA_DIR, END, SEED, START, TICKER, TRADING_DAYS
 from thesis.market_data import load_multiple_prices, load_single_price
 from thesis.plotting import (
@@ -153,45 +155,45 @@ fig = plot_correlation_matrix(
 )
 fig.savefig(FIG_DIR / "momentum_spy_corr_matrix.pdf")
 
-# # %%
-# # ## Correlación momentum–retorno futuro en $\tau$ simétrico con banda nula
-# #
-# # Para cada media ventana ``h`` (la ventana simétrica es ``τ = 2h``) se
-# # correlaciona el momentum pasado (``t-h..t-1``) con el retorno futuro
-# # (``t+1..t+h``).  Las dos ventanas son disjuntas y excluyen el día ``t``,
-# # así que no hay look-ahead.
-# #
-# # La banda del 95 % se obtiene con un bootstrap **i.i.d.** sobre los
-# # log-retornos: cada réplica remuestrea observaciones individuales con
-# # reemplazo, lo que **destruye la dependencia temporal** de la serie.  Por eso
-# # la banda es la distribución **nula** del estimador (centrada en ≈ 0) y no un
-# # intervalo de incertidumbre del estimador bajo dependencia real: en series
-# # heterocedásticas la banda subestima el ancho verdadero.  Es la misma
-# # motivación que las bandas i.i.d. de la ACF en
-# # ``notebooks/spy/SPY_caracterizacion.py``.
+# %%
+# ## Correlación momentum–retorno futuro en $\tau$ simétrico con banda nula
+#
+# Para cada media ventana ``h`` (la ventana simétrica es ``τ = 2h``) se
+# correlaciona el momentum pasado (``t-h..t-1``) con el retorno futuro
+# (``t+1..t+h``).  Las dos ventanas son disjuntas y excluyen el día ``t``,
+# así que no hay look-ahead.
+#
+# La banda del 95 % se obtiene con un bootstrap **i.i.d.** sobre los
+# log-retornos: cada réplica remuestrea observaciones individuales con
+# reemplazo, lo que **destruye la dependencia temporal** de la serie.  Por eso
+# la banda es la distribución **nula** del estimador (centrada en ≈ 0) y no un
+# intervalo de incertidumbre del estimador bajo dependencia real: en series
+# heterocedásticas la banda subestima el ancho verdadero.  Es la misma
+# motivación que las bandas i.i.d. de la ACF en
+# ``notebooks/spy/SPY_caracterizacion.py``.
 
-# half_windows = np.arange(5, 4*TRADING_DAYS + 1, 5)
-# tau_years = 2 * half_windows / TRADING_DAYS
+half_windows = np.arange(5, 4*TRADING_DAYS + 1, 5)
+tau_years = 2 * half_windows / TRADING_DAYS
 
-# point, median, ci_low, ci_high = bootstrap_momentum_forward_correlation(
-#     log_ret, half_windows, n_bootstrap=5000, seed=SEED, alpha=0.50, 
+point, median, ci_low, ci_high = bootstrap_momentum_forward_correlation(
+    log_ret, half_windows, n_bootstrap=5000, seed=SEED, alpha=0.50, 
+)
+
+fig, ax = plt.subplots(figsize=(W, 0.5 * W))
+ax.plot(tau_years, point, color=pal.BLUE, label="Observado")
+ax.plot(tau_years, median, color=pal.ROSE, ls="--", label="Mediana bootstrap")
+ax.fill_between(
+    tau_years, ci_low, ci_high, color=pal.BLUE, alpha=0.3,
+    label="IC 50 % (bootstrap i.i.d.)",
+)
+ax.axhline(0, color="gray", lw=0.8, ls="--")
+ax.set_xlabel(r"$\tau$ (años)")
+ax.set_ylabel("Correlación de Pearson")
+# ax.set_title(
+#     "Momentum–retorno futuro: correlación en $\\tau$ con banda nula i.i.d."
 # )
-
-# fig, ax = plt.subplots(figsize=(W, 0.5 * W))
-# ax.plot(tau_years, point, color="tab:blue", label="Observado")
-# ax.plot(tau_years, median, color="tab:orange", ls="--", label="Mediana bootstrap")
-# ax.fill_between(
-#     tau_years, ci_low, ci_high, color="tab:blue", alpha=0.3,
-#     label="IC 50 % (bootstrap i.i.d.)",
-# )
-# ax.axhline(0, color="gray", lw=0.8, ls="--")
-# ax.set_xlabel(r"$\tau$ (años)")
-# ax.set_ylabel("Correlación de Pearson")
-# # ax.set_title(
-# #     "Momentum–retorno futuro: correlación en $\\tau$ con banda nula i.i.d."
-# # )
-# ax.legend()
-# plt.show()
+ax.legend()
+plt.show()
 
 
 # %%
@@ -206,9 +208,9 @@ CONFIG: dict[str, Any] = {
     "end_date": END,
     "momentum_lags": list(momentum_lags),
     "ret_to_predict_lags": list(ret_to_predict_lags),
+    "half_windows": half_windows.tolist(),
     "mom_k": mom_k,
     "ret_k": ret_k,
-    "half_windows": half_windows.tolist(),
     "n_bootstrap": 5000,
     "bootstrap_alpha": 0.50,
     "seed": SEED,
@@ -219,8 +221,7 @@ CONFIG: dict[str, Any] = {
 #
 # ``metrics_df`` resume las magnitudes ya calculadas en las celdas
 # anteriores (no se recalcula nada): la correlación de la ventana única, la
-# matriz de correlación momentum–retorno futuro, el promedio cross-sectional
-# por sector y la banda nula bootstrap en el $\tau$ más informativo (el de
+# matriz de correlación momentum–retorno futuro y la banda nula bootstrap en el $\tau$ más informativo (el de
 # mayor correlación observada en valor absoluto).
 
 _mom_tau_idx = int(np.nanargmax(np.abs(point)))
@@ -232,7 +233,6 @@ metrics_df = pd.DataFrame(
             "pearson_corr": float(pearson_corr),
             "max_corr_matrix": float(np.nanmax(mom_corr_matrix)),
             "median_corr_matrix": float(np.nanmedian(mom_corr_matrix)),
-            "mean_avg_corr": float(np.nanmean(avg_corr.to_numpy())),
             "bootstrap_point": float(point[_mom_tau_idx]),
             "bootstrap_median": float(median[_mom_tau_idx]),
             "bootstrap_ci_low": float(ci_low[_mom_tau_idx]),

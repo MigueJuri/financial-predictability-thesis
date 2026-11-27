@@ -20,6 +20,7 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+from thesis import palette as pal
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
 from sklearn.metrics import f1_score, precision_score, recall_score
@@ -93,14 +94,14 @@ fast_price = np.exp(fast_log)
 slow_price = np.exp(slow_log)
 
 fig, ax = plt.subplots()
-ax.plot(close.index, close, label='Precio', color='steelblue', lw=0.8, alpha=0.7)
-ax.plot(fast_price.index, fast_price, label=f'EWMA corta ({FAST_SPAN})', color='orange', lw=1)
-ax.plot(slow_price.index, slow_price, label=f'EWMA larga ({SLOW_SPAN})', color='green', lw=1.2, alpha=0.9)
+ax.plot(close.index, close, label='Precio', color=pal.BLUE, lw=0.8, alpha=0.7)
+ax.plot(fast_price.index, fast_price, label=f'EWMA corta ({FAST_SPAN})', color=pal.ROSE, lw=1)
+ax.plot(slow_price.index, slow_price, label=f'EWMA larga ({SLOW_SPAN})', color=pal.GREEN, lw=1.2, alpha=0.9)
 
 bull = events_cross[events_cross['side'] ==  1]
 bear = events_cross[events_cross['side'] == -1]
-ax.scatter(bull.index, close.loc[bull.index], marker='^', color='limegreen', s=30, zorder=5, label='Señal de compra')
-ax.scatter(bear.index, close.loc[bear.index], marker='v', color='red',       s=30, zorder=5, label='Señal de venta')
+ax.scatter(bull.index, close.loc[bull.index], marker='^', color=pal.GREEN, s=30, zorder=5, label='Señal de compra')
+ax.scatter(bear.index, close.loc[bear.index], marker='v', color=pal.ROSE,       s=30, zorder=5, label='Señal de venta')
 
 # ax.set_title('EWMA Crossover Events on Log-Price (log scale)')
 ax.set_ylabel('Price (USD, escala log)')
@@ -205,9 +206,9 @@ slow_log = log_close.ewm(span=SLOW_SPAN, adjust=False).mean()
 fast_price = np.exp(fast_log)
 slow_price = np.exp(slow_log)
 
-ax.plot(close.index, close, lw=0.7, color='steelblue', alpha=0.8, label='Close')
-ax.plot(fast_price.index, fast_price, lw=1.2, color='orange', label=f'EWMA log({FAST_SPAN})')
-ax.plot(slow_price.index, slow_price, lw=1.2, color='green', label=f'EWMA log({SLOW_SPAN})')
+ax.plot(close.index, close, lw=0.7, color=pal.BLUE, alpha=0.8, label='Close')
+ax.plot(fast_price.index, fast_price, lw=1.2, color=pal.ROSE, label=f'EWMA log({FAST_SPAN})')
+ax.plot(slow_price.index, slow_price, lw=1.2, color=pal.GREEN, label=f'EWMA log({SLOW_SPAN})')
 
 # Shade background by active long position.
 in_long = False
@@ -217,24 +218,24 @@ for ts, pos in entry_pos.items():
         start_long = ts
         in_long    = True
     elif pos != 1 and in_long:
-        ax.axvspan(start_long, ts, color='limegreen', alpha=0.10)
+        ax.axvspan(start_long, ts, color=pal.GREEN, alpha=0.10)
         in_long = False
 if in_long:
-    ax.axvspan(start_long, close.index[-1], color='limegreen', alpha=0.10)
+    ax.axvspan(start_long, close.index[-1], color=pal.GREEN, alpha=0.10)
 
 # Mark barrier outcomes on entry points.
 for ts, row in labeled.iterrows():
-    col = {1: 'limegreen', -1: 'red', 0: 'grey'}[row['side']]
+    col = {1: pal.GREEN, -1: pal.ROSE, 0: 'grey'}[row['side']]
     mk  = {1: '^',          -1: 'v',  0: 'o'}[row['side']]
     ax.scatter(ts, close.loc[ts], marker=mk, color=col, s=55, zorder=6)
     # Vertical barrier line.
     if pd.notna(row['t_hit']):
         ax.axvline(row['t_hit'], color=col, lw=0.4, ls='--', alpha=0.4)
 
-pt_patch  = mpatches.Patch(color='limegreen', label='PT hit (+1)')
-sl_patch  = mpatches.Patch(color='red',       label='SL hit (-1)')
+pt_patch  = mpatches.Patch(color=pal.GREEN, label='PT hit (+1)')
+sl_patch  = mpatches.Patch(color=pal.ROSE,       label='SL hit (-1)')
 vb_patch  = mpatches.Patch(color='grey',      label='Vertical (0)')
-long_patch = mpatches.Patch(color='limegreen', alpha=0.3, label='Long period')
+long_patch = mpatches.Patch(color=pal.GREEN, alpha=0.3, label='Long period')
 ax.legend(handles=[pt_patch, sl_patch, vb_patch, long_patch] +
           ax.get_legend_handles_labels()[0][:3], ncol=2, loc='upper left')
 ax.set_title('Price, EWMA Crossovers, and Triple-Barrier Outcomes')
@@ -243,8 +244,8 @@ ax.set_yscale('log')
 
 # ── Bottom panel: equity curves ───────────────────────────────────────────
 ax2 = axes[1]
-ax2.plot(cum_strat.index, cum_strat, label='Strategy',    color='darkorange', lw=1.2)
-ax2.plot(cum_bh.index,    cum_bh,    label=r'Buy \& Hold',  color='steelblue',  lw=1.0, alpha=0.7)
+ax2.plot(cum_strat.index, cum_strat, label='Strategy',    color=pal.ROSE, lw=1.2)
+ax2.plot(cum_bh.index,    cum_bh,    label=r'Buy \& Hold',  color=pal.BLUE,  lw=1.0, alpha=0.7)
 ax2.axhline(1.0, color='black', lw=0.6, ls=':')
 ax2.set_title('Equity Curves (no transaction costs)')
 ax2.set_ylabel('Cumulative Return')
@@ -315,10 +316,10 @@ print(f"{'Number of position changes':<28}{int(n_trades):>14d}{'-':>14s}")
 fig, ax = plt.subplots()
 ax.plot(cum_strat.index, cum_strat,
         label=rf'Estrategia (SR: {sharpe_strat:.2f}, CAGR: {100 * ann_strat:.2f}\%)',
-        lw=1.2, color='darkorange')
+        lw=1.2, color=pal.ROSE)
 ax.plot(cum_bh.index, cum_bh,
         label=rf'Comprar y mantener (SR: {sharpe_bh:.2f}, CAGR: {100 * ann_bh:.2f}\%)',
-        lw=1.0, color='steelblue', alpha=0.7)
+        lw=1.0, color=pal.BLUE, alpha=0.7)
 ax.axhline(1.0, color='black', lw=0.6, ls=':')
 # ax.set_title('Equity Curves (no transaction costs)')
 ax.set_ylabel('Retorno acumulado')
@@ -363,27 +364,27 @@ fig, axes = plt.subplots(2, 1, figsize=(W, 0.85 * W),
                          sharex=True)
 
 ax = axes[0]
-ax.plot(relative_diff.index, relative_diff, color='darkorange', lw=1.0,
+ax.plot(relative_diff.index, relative_diff, color=pal.ROSE, lw=1.0,
         label=r'Strategy $-$ Buy \& Hold')
 ax.axhline(0.0, color='black', lw=0.6, ls=':')
 ax.fill_between(relative_diff.index, relative_diff, 0.0,
-                where=relative_diff >= 0, color='limegreen', alpha=0.25,
+                where=relative_diff >= 0, color=pal.GREEN, alpha=0.25,
                 label='Strategy ahead')
 ax.fill_between(relative_diff.index, relative_diff, 0.0,
-                where=relative_diff < 0, color='red', alpha=0.25,
+                where=relative_diff < 0, color=pal.ROSE, alpha=0.25,
                 label=r'Buy \& Hold ahead')
 ax.set_title(r'Strategy vs. Buy \& Hold — Wealth Difference')
 ax.set_ylabel('Cum. wealth difference')
 ax.legend(loc='best')
 
 ax2 = axes[1]
-ax2.plot(relative_log.index, relative_log, color='steelblue', lw=1.0,
+ax2.plot(relative_log.index, relative_log, color=pal.BLUE, lw=1.0,
          label=r'log(Strategy) $-$ log(Buy \& Hold)')
 ax2.axhline(0.0, color='black', lw=0.6, ls=':')
 ax2.fill_between(relative_log.index, relative_log, 0.0,
-                 where=relative_log >= 0, color='limegreen', alpha=0.25)
+                 where=relative_log >= 0, color=pal.GREEN, alpha=0.25)
 ax2.fill_between(relative_log.index, relative_log, 0.0,
-                 where=relative_log < 0, color='red', alpha=0.25)
+                 where=relative_log < 0, color=pal.ROSE, alpha=0.25)
 ax2.set_title(r'Strategy vs. Buy \& Hold — Logarithmic Difference')
 ax2.set_ylabel('log(wealth ratio)')
 ax2.set_xlabel('Date')

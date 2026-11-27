@@ -10,6 +10,7 @@
 # %%
 from pathlib import Path
 
+from thesis import palette as pal
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.patches import Circle, FancyArrowPatch, FancyBboxPatch
@@ -30,7 +31,7 @@ FIG_DIR.mkdir(parents=True, exist_ok=True)
 DIAGRAM_RC = {"font.size": 10.95, "axes.labelsize": 10.95}
 
 #: Colores del esquema original.
-C_A, C_B, C_G = "#0054A7", "#E91106", "#000000"
+C_A, C_B, C_G = pal.BLUE, pal.ROSE, "#000000"
 
 #: Convergencia ilustrativa: S(t) = S* ± G0/2 · exp(-k t).
 S_EQ, HALF_GAP, K_RATE = 100.0, 4.0, 0.5

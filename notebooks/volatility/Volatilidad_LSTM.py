@@ -45,6 +45,7 @@ from pathlib import Path
 from typing import Any
 
 import matplotlib.dates as mdates
+from thesis import palette as pal
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -1077,12 +1078,12 @@ if __name__ == "__main__":
     fig, ax = plt.subplots()
 
     # Serie real como área sombreada de fondo + borde sutil
-    ax.fill_between(dates, 0, y_true, color="#888888", alpha=0.1, zorder=1, label="Real")
-    ax.plot(dates, y_true, color="#666666", lw=0.5, alpha=0.45, zorder=1)
+    ax.fill_between(dates, 0, y_true, color=pal.GREY, alpha=0.1, zorder=1, label="Real")
+    ax.plot(dates, y_true, color=pal.GRID, lw=0.5, alpha=0.45, zorder=1)
 
     # LSTM en primer plano (zorder=3) y HAR-RV detrás con trazo discontinuo (zorder=2)
-    ax.plot(dates, y_lstm, color="#0056B3", lw=0.9, alpha=0.95, zorder=3, label="LSTM")
-    ax.plot(dates, y_har, color="#D95F02", lw=0.9, alpha=0.95, zorder=2, label="HAR-RV")
+    ax.plot(dates, y_lstm, color=pal.BLUE, lw=0.9, alpha=0.95, zorder=3, label="LSTM")
+    ax.plot(dates, y_har, color=pal.ROSE, lw=0.9, alpha=0.95, zorder=2, label="HAR-RV")
 
     ax.set_xlabel("Fecha")
     ax.set_ylabel(r"$\sigma_{t+5}^{(5)}$ anual")
@@ -1174,7 +1175,7 @@ if __name__ == "__main__":
     )
     ax.set_xlabel("Fecha")
     ax.set_ylabel("Retorno acumulado")
-    ax.set_title("Backtest de vol-timing — test")
+    # ax.set_title("Backtest de vol-timing — test")
     ax.legend(loc="upper left")
     fig.savefig(PLOT_PATHS["backtest"])
     plt.show()

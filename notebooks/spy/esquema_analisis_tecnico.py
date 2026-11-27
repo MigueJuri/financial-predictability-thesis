@@ -10,6 +10,7 @@
 # %%
 from pathlib import Path
 
+from thesis import palette as pal
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.patches import Rectangle
@@ -26,9 +27,9 @@ W = plt.rcParams["figure.figsize"][0]  # \textwidth en pulgadas
 FIG_DIR = _ROOT / "figures" / "esquema_analisis_tecnico"
 FIG_DIR.mkdir(parents=True, exist_ok=True)
 
-GREEN = "#2E9E5B"  # velas alcistas
-RED = "#D64545"    # velas bajistas
-LINE = "#4477AA"   # rectas trazadas: canal y triángulo
+GREEN = pal.GREEN  # velas alcistas
+RED = pal.ROSE    # velas bajistas
+LINE = pal.BLUE   # rectas trazadas: canal y triángulo
 RES = "0.2"        # resistencia y ruptura
 BODY_W = 0.65     # ancho del cuerpo de la vela (unidades del eje x)
 SEED = 7

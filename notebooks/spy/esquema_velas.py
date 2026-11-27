@@ -8,6 +8,7 @@
 # %%
 from pathlib import Path
 
+from thesis import palette as pal
 import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle
 
@@ -23,8 +24,8 @@ W = plt.rcParams["figure.figsize"][0]  # \textwidth en pulgadas
 FIG_DIR = _ROOT / "figures" / "esquema_velas"
 FIG_DIR.mkdir(parents=True, exist_ok=True)
 
-GREEN = "#2E9E5B"
-RED = "#D64545"
+GREEN = pal.GREEN
+RED = pal.ROSE
 GRAY = "#444444"
 BODY_W = 0.7  # ancho del cuerpo de la vela (unidades del eje x)
 

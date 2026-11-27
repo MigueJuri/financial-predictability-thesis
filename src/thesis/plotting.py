@@ -11,6 +11,7 @@ import pandas as pd
 import seaborn as sns
 from mpl_toolkits.axes_grid1 import make_axes_locatable
 
+from thesis import palette as pal
 from thesis.config import TRADING_DAYS
 
 
@@ -134,7 +135,7 @@ def plot_correlation_matrix(
     trading_days: int = TRADING_DAYS,
     ticks_per_year: int = 4,
     cbar_label: str = "Correlación",
-    cmap: str = "coolwarm",
+    cmap: str = "thesis_div",
     figsize: tuple[float, float] | None = None,
 ) -> plt.Figure | None:
     """Heatmap de la matriz de correlación con ticks en fracciones de año."""
@@ -202,7 +203,7 @@ def plot_scatter_grid(
     figsize: Tuple[float, float] | None = None,
     scatter_kwargs: Optional[dict] = None,
     color_by_date: bool = True,
-    cmap: str = "viridis",
+    cmap: str = "thesis_time",
     date_format: str = "%Y",
     alpha: float = 0.6,
 ) -> plt.Figure | None:
@@ -222,7 +223,7 @@ def plot_scatter_grid(
     (``s``, ``alpha``, ...); ``c``, ``cmap``, ``vmin`` y ``vmax`` los
     gestiona siempre la función.
     """
-    base_kwargs = {"s": 2, "alpha": 0.6}
+    base_kwargs = {"s": 2, "alpha": 0.6, "rasterized": True}
     extra_kwargs = {
         k: v
         for k, v in (scatter_kwargs or {}).items()
@@ -311,7 +312,7 @@ def plot_feature_boxplots(
     feature_window: Optional[int] = None,
     target_window: Optional[int] = None,
     ax: Optional[plt.Axes] = None,
-    palette: str = "viridis",
+    palette: str = "thesis_seq",
     return_correlation: bool = True,
     show_cumulative: bool = False,
     show_density: bool = False,
@@ -529,7 +530,7 @@ def plot_cross_sectional_curves(
 
 def plot_sector_average_heatmap(
     matrix: pd.DataFrame,
-    cmap: str = "viridis",
+    cmap: str = "thesis_seq",
     figsize: tuple[float, float] | None = None,
     title: str = "Matriz promedio sector x sector",
     cbar_label: str = "Valor medio",
@@ -571,7 +572,7 @@ def plot_sector_average_heatmap(
 def plot_cluster_sector_heatmap(
     contingency: pd.DataFrame,
     figsize: Tuple[float, float] | None = None,
-    cmap: str = "Blues",
+    cmap: str = "thesis_seq",
     title: str = "Sectores vs clusters",
 ) -> plt.Figure | None:
     """Heatmap de conteos sector × cluster.
@@ -595,7 +596,7 @@ def plot_cluster_sector_heatmap(
 def plot_cluster_sector_composition(
     contingency: pd.DataFrame,
     figsize: Tuple[float, float] | None = None,
-    palette: str = "tab20",
+    palette: str | None = None,
     title: str = "Composición sectorial por cluster",
 ) -> plt.Figure | None:
     """Barras apiladas al 100 % con la composición sectorial de cada cluster."""
@@ -607,7 +608,7 @@ def plot_cluster_sector_composition(
         kind="barh",
         stacked=True,
         ax=ax,
-        colormap=palette,
+        **({"colormap": palette} if palette else {"color": pal.categorical(shares.shape[1])}),
         edgecolor="white",
         linewidth=0.5,
     )
@@ -674,7 +675,7 @@ def plot_sector_reordered_matrix(
     matrix: pd.DataFrame,
     sector_labels: pd.Series | None = None,
     cluster_labels: pd.Series | None = None,
-    cmap: str = "viridis",
+    cmap: str = "thesis_seq",
     figsize: tuple[float, float] | None = None,
     title: str = "Matriz ordenada por cluster",
     cbar_label: str = "Valor",
@@ -724,7 +725,7 @@ def plot_sector_reordered_matrix(
         distintas se dibujen con exactamente el mismo orden de activos y
         sean comparables fila a fila.
     cmap : str
-        Paleta; por defecto ``viridis`` para compartir entre métricas.
+        Paleta; por defecto ``thesis_seq`` para compartir entre métricas.
     Returns
     -------
     Optional[plt.Figure]
@@ -833,7 +834,7 @@ def plot_spread(
     ax.plot(
         spread.index,
         spread.values,
-        color="darkblue",
+        color=pal.BLUE,
         linewidth=1.5,
         label="Spread (Z$_t$)",
     )
@@ -847,9 +848,9 @@ def plot_spread(
         sigma_eq = ou_params.sigma_eq
         ax.axhline(mu, color="black", linewidth=2, label=rf"Equilibrio ($\mu = {mu:.4f}$)")
         for width, color, alpha in (
-            (sigma_eq, "green", 0.20),
-            (2 * sigma_eq, "orange", 0.15),
-            (3 * sigma_eq, "red", 0.10),
+            (sigma_eq, pal.GREEN, 0.20),
+            (2 * sigma_eq, pal.YELLOW, 0.15),
+            (3 * sigma_eq, pal.ROSE, 0.10),
         ):
             ax.fill_between(
                 spread.index, mu - width, mu + width, color=color, alpha=alpha
@@ -972,7 +973,7 @@ def plot_pair_overview(
     axes[1].plot(
         spread.index,
         spread.values,
-        color="darkblue",
+        color=pal.BLUE,
         linewidth=1,
         label=r"$Z_t$",
     )
@@ -982,8 +983,8 @@ def plot_pair_overview(
             mu, color="black", linewidth=1, alpha = 0.5, label=r"Equilibrio ($\mu$)"
         )
         for width, color, alpha in (
-            (ou_params.sigma_eq, "green", 0.20),
-            (2 * ou_params.sigma_eq, "orange", 0.15),
+            (ou_params.sigma_eq, pal.GREEN, 0.20),
+            (2 * ou_params.sigma_eq, pal.YELLOW, 0.15),
         ):
             axes[1].fill_between(
                 spread.index,
@@ -1062,7 +1063,7 @@ def plot_hedge_diagnostics(
     axes[0].plot(
         results.index,
         results["beta"],
-        color="darkblue",
+        color=pal.BLUE,
         linewidth=1.2,
         label="Beta walk-forward (estimación diaria)",
     )
@@ -1070,7 +1071,7 @@ def plot_hedge_diagnostics(
         results.index,
         results["effective_beta"],
         where="post",
-        color="darkorange",
+        color=pal.ROSE,
         linewidth=1.5,
         label="Beta efectivo (usado por la cartera)",
     )
@@ -1090,7 +1091,7 @@ def plot_hedge_diagnostics(
     axes[0].grid(True, alpha=0.3)
 
     axes[1].plot(
-        results.index, results["alpha"], color="purple", linewidth=1.2, label="Alpha"
+        results.index, results["alpha"], color=pal.PURPLE, linewidth=1.2, label="Alpha"
     )
     axes[1].set_ylabel("Alpha")
     axes[1].set_title("Intercepto walk-forward")
@@ -1102,13 +1103,13 @@ def plot_hedge_diagnostics(
         results.index,
         beta_change.to_numpy(),
         width=1.0,
-        color="steelblue",
+        color=pal.BLUE,
         alpha=0.7,
         label=r"$|\Delta\beta|$ diario",
     )
     axes[2].axhline(
         beta_change_threshold,
-        color="red",
+        color=pal.ROSE,
         linestyle="--",
         linewidth=1.2,
         label=f"umbral = {beta_change_threshold}",
@@ -1154,14 +1155,14 @@ def plot_signal_diagnostics(
     fig, axes = plt.subplots(3, 1, figsize=_figsize(figsize, 0.9), sharex=True)
 
     axes[0].plot(
-        results.index, results["spread"], color="navy", linewidth=1.2, label="Spread"
+        results.index, results["spread"], color=pal.BLUE, linewidth=1.2, label="Spread"
     )
     axes[0].plot(
         results.index[entries],
         results.loc[entries, "spread"],
         marker="^",
         linestyle="none",
-        color="green",
+        color=pal.GREEN,
         markersize=7,
         label="Entrada",
     )
@@ -1170,7 +1171,7 @@ def plot_signal_diagnostics(
         results.loc[exits, "spread"],
         marker="v",
         linestyle="none",
-        color="red",
+        color=pal.ROSE,
         markersize=7,
         label="Salida",
     )
@@ -1181,14 +1182,14 @@ def plot_signal_diagnostics(
     axes[0].grid(True, alpha=0.3)
 
     axes[1].plot(
-        results.index, results["z_score"], color="navy", linewidth=1.0, label="z-score"
+        results.index, results["z_score"], color=pal.BLUE, linewidth=1.0, label="z-score"
     )
     axes[1].axhline(
-        entry_z, color="red", linestyle="--", linewidth=1.2, label=f"±{entry_z}"
+        entry_z, color=pal.ROSE, linestyle="--", linewidth=1.2, label=f"±{entry_z}"
     )
-    axes[1].axhline(-entry_z, color="red", linestyle="--", linewidth=1.2)
+    axes[1].axhline(-entry_z, color=pal.ROSE, linestyle="--", linewidth=1.2)
     axes[1].axhline(
-        exit_z, color="green", linestyle=":", linewidth=1.2, label=f"salida {exit_z}"
+        exit_z, color=pal.GREEN, linestyle=":", linewidth=1.2, label=f"salida {exit_z}"
     )
     axes[1].set_ylabel("z-score")
     axes[1].set_title("Z-score y umbrales de decisión")
@@ -1200,7 +1201,7 @@ def plot_signal_diagnostics(
         results.index,
         results["position"],
         where="post",
-        color="orange",
+        color=pal.CYAN,
         alpha=0.6,
         linewidth=1.0,
         label="Posición",
@@ -1212,7 +1213,7 @@ def plot_signal_diagnostics(
         axes[2].plot(
             results.index,
             results["holding_days"],
-            color="teal",
+            color=pal.CYAN,
             linewidth=1.2,
             label="Días de permanencia",
         )
@@ -1255,7 +1256,7 @@ def plot_return_diagnostics(
     axes[0].plot(
         results.index,
         results["contribution_a"],
-        color="steelblue",
+        color=pal.BLUE,
         linewidth=0.9,
         alpha=0.8,
         label="Contribución A",
@@ -1263,7 +1264,7 @@ def plot_return_diagnostics(
     axes[0].plot(
         results.index,
         results["contribution_b"],
-        color="darkorange",
+        color=pal.ROSE,
         linewidth=0.9,
         alpha=0.8,
         label="Contribución B",
@@ -1278,7 +1279,7 @@ def plot_return_diagnostics(
     axes[0].plot(
         results.index,
         results["costs"],
-        color="red",
+        color=pal.ROSE,
         linewidth=0.9,
         alpha=0.8,
         label="Costes",
@@ -1286,7 +1287,7 @@ def plot_return_diagnostics(
     axes[0].plot(
         results.index,
         results["strategy_ret"],
-        color="green",
+        color=pal.GREEN,
         linewidth=1.3,
         label="Retorno neto",
     )
@@ -1306,14 +1307,14 @@ def plot_return_diagnostics(
     axes[1].plot(
         results.index,
         results["weight_a"].abs(),
-        color="steelblue",
+        color=pal.BLUE,
         linewidth=1.0,
         label="|Peso A|",
     )
     axes[1].plot(
         results.index,
         results["weight_b"].abs(),
-        color="darkorange",
+        color=pal.ROSE,
         linewidth=1.0,
         label="|Peso B|",
     )
@@ -1326,7 +1327,7 @@ def plot_return_diagnostics(
         results.index,
         results["turnover"].to_numpy(),
         width=1.0,
-        color="steelblue",
+        color=pal.BLUE,
         alpha=0.7,
         label="Turnover diario",
     )
@@ -1334,7 +1335,7 @@ def plot_return_diagnostics(
     twin.plot(
         results.index,
         results["costs"].cumsum(),
-        color="red",
+        color=pal.ROSE,
         linewidth=1.4,
         label="Costes acumulados",
     )
@@ -1379,12 +1380,12 @@ def plot_equity_diagnostics(
     equity = results["equity"]
     gross_equity = np.exp(results["gross_return"].cumsum())
     axes[0].plot(
-        equity.index, equity, color="green", linewidth=1.8, label="Estrategia (neto)"
+        equity.index, equity, color=pal.GREEN, linewidth=1.8, label="Estrategia (neto)"
     )
     axes[0].plot(
         gross_equity.index,
         gross_equity,
-        color="darkgreen",
+        color=pal.GREEN,
         linewidth=1.2,
         linestyle="--",
         label="Estrategia (sin costes)",
@@ -1393,7 +1394,7 @@ def plot_equity_diagnostics(
         axes[0].plot(
             results.index,
             results["bh_equity_A"],
-            color="orange",
+            color=pal.CYAN,
             linewidth=1.0,
             linestyle=":",
             label=r"Buy \& Hold A",
@@ -1401,7 +1402,7 @@ def plot_equity_diagnostics(
         axes[0].plot(
             results.index,
             results["bh_equity_B"],
-            color="blue",
+            color=pal.BLUE,
             linewidth=1.0,
             linestyle=":",
             label=r"Buy \& Hold B",
@@ -1426,7 +1427,7 @@ def plot_equity_diagnostics(
         results.index,
         results["drawdown"].to_numpy(),
         0,
-        color="red",
+        color=pal.ROSE,
         alpha=0.4,
         label="Drawdown",
     )
@@ -1442,7 +1443,7 @@ def plot_equity_diagnostics(
     axes[2].plot(
         results.index,
         rolling_sharpe,
-        color="purple",
+        color=pal.PURPLE,
         linewidth=1.2,
         label=f"Sharpe rolling ({rolling_window}d)",
     )
@@ -1451,7 +1452,7 @@ def plot_equity_diagnostics(
     twin.plot(
         results.index,
         rolling_vol,
-        color="brown",
+        color=pal.PURPLE,
         linewidth=1.0,
         alpha=0.7,
         label="Volatilidad anualizada",
@@ -1496,12 +1497,12 @@ def plot_equity(
     equity = results["equity"]
     gross_equity = np.exp(results["gross_return"].cumsum())
     ax.plot(
-        equity.index, equity, color="green", linewidth=1.8, label="Estrategia (neto)"
+        equity.index, equity, color=pal.GREEN, linewidth=1.8, label="Estrategia (neto)"
     )
     ax.plot(
         gross_equity.index,
         gross_equity,
-        color="darkgreen",
+        color=pal.GREEN,
         linewidth=1.2,
         linestyle="--",
         label="Estrategia (sin costes)",
@@ -1510,7 +1511,7 @@ def plot_equity(
         ax.plot(
             results.index,
             results["bh_equity_A"],
-            color="orange",
+            color=pal.CYAN,
             linewidth=1.0,
             linestyle=":",
             label=r"Buy \& Hold A",
@@ -1518,7 +1519,7 @@ def plot_equity(
         ax.plot(
             results.index,
             results["bh_equity_B"],
-            color="blue",
+            color=pal.BLUE,
             linewidth=1.0,
             linestyle=":",
             label=r"Buy \& Hold B",
@@ -1580,7 +1581,7 @@ def plot_backtest_dashboard(
     axes[0].plot(
         results.index,
         results["beta"],
-        color="darkblue",
+        color=pal.BLUE,
         linewidth=1.0,
         label="Beta walk-forward",
     )
@@ -1588,7 +1589,7 @@ def plot_backtest_dashboard(
         results.index,
         results["effective_beta"],
         where="post",
-        color="darkorange",
+        color=pal.ROSE,
         linewidth=1.5,
         label="Beta efectivo",
     )
@@ -1606,14 +1607,14 @@ def plot_backtest_dashboard(
     axes[0].grid(True, alpha=0.3)
 
     axes[1].plot(
-        results.index, results["spread"], color="navy", linewidth=1.0, label="Spread"
+        results.index, results["spread"], color=pal.BLUE, linewidth=1.0, label="Spread"
     )
     axes[1].plot(
         results.index[entries],
         results.loc[entries, "spread"],
         marker="^",
         linestyle="none",
-        color="green",
+        color=pal.GREEN,
         markersize=6,
         label="Entrada",
     )
@@ -1622,7 +1623,7 @@ def plot_backtest_dashboard(
         results.loc[exits, "spread"],
         marker="v",
         linestyle="none",
-        color="red",
+        color=pal.ROSE,
         markersize=6,
         label="Salida",
     )
@@ -1632,17 +1633,17 @@ def plot_backtest_dashboard(
     axes[1].grid(True, alpha=0.3)
 
     axes[2].plot(
-        results.index, results["z_score"], color="navy", linewidth=0.9, label="z-score"
+        results.index, results["z_score"], color=pal.BLUE, linewidth=0.9, label="z-score"
     )
-    axes[2].axhline(entry_z, color="red", linestyle="--", linewidth=1.0)
-    axes[2].axhline(-entry_z, color="red", linestyle="--", linewidth=1.0)
-    axes[2].axhline(exit_z, color="green", linestyle=":", linewidth=1.0)
+    axes[2].axhline(entry_z, color=pal.ROSE, linestyle="--", linewidth=1.0)
+    axes[2].axhline(-entry_z, color=pal.ROSE, linestyle="--", linewidth=1.0)
+    axes[2].axhline(exit_z, color=pal.GREEN, linestyle=":", linewidth=1.0)
     twin = axes[2].twinx()
     twin.step(
         results.index,
         results["position"],
         where="post",
-        color="orange",
+        color=pal.CYAN,
         alpha=0.6,
         linewidth=0.9,
     )
@@ -1654,7 +1655,7 @@ def plot_backtest_dashboard(
     axes[3].plot(
         results.index,
         results["contribution_a"],
-        color="steelblue",
+        color=pal.BLUE,
         linewidth=0.8,
         alpha=0.8,
         label="Contribución A",
@@ -1662,7 +1663,7 @@ def plot_backtest_dashboard(
     axes[3].plot(
         results.index,
         results["contribution_b"],
-        color="darkorange",
+        color=pal.ROSE,
         linewidth=0.8,
         alpha=0.8,
         label="Contribución B",
@@ -1670,7 +1671,7 @@ def plot_backtest_dashboard(
     axes[3].plot(
         results.index,
         results["strategy_ret"],
-        color="green",
+        color=pal.GREEN,
         linewidth=1.1,
         label="Retorno neto",
     )
@@ -1683,7 +1684,7 @@ def plot_backtest_dashboard(
     axes[4].plot(
         results.index,
         results["equity"],
-        color="green",
+        color=pal.GREEN,
         linewidth=1.6,
         label="Estrategia",
     )
@@ -1691,7 +1692,7 @@ def plot_backtest_dashboard(
         axes[4].plot(
             results.index,
             results["bh_equity_A"],
-            color="orange",
+            color=pal.CYAN,
             linewidth=1.0,
             linestyle=":",
             label=r"Buy \& Hold A",
@@ -1699,7 +1700,7 @@ def plot_backtest_dashboard(
         axes[4].plot(
             results.index,
             results["bh_equity_B"],
-            color="blue",
+            color=pal.BLUE,
             linewidth=1.0,
             linestyle=":",
             label=r"Buy \& Hold B",
@@ -1723,7 +1724,7 @@ def plot_backtest_dashboard(
         results.index,
         results["drawdown"].to_numpy(),
         0,
-        color="red",
+        color=pal.ROSE,
         alpha=0.35,
         label="Drawdown",
     )
@@ -1732,7 +1733,7 @@ def plot_backtest_dashboard(
         results.index,
         results["turnover"].to_numpy(),
         width=1.0,
-        color="steelblue",
+        color=pal.BLUE,
         alpha=0.5,
         label="Turnover",
     )
@@ -1797,14 +1798,14 @@ def plot_pair_window_summary(
     axes[0].plot(
         spread.index,
         spread,
-        color="navy",
+        color=pal.BLUE,
         linewidth=1.6,
         label=f"Spread última ventana ({summary.n_obs} obs.)",
     )
 
     mu = float(spread.mean())
     sigma = float(spread.std())
-    for width, color, alpha in ((sigma, "green", 0.18), (2 * sigma, "orange", 0.14)):
+    for width, color, alpha in ((sigma, pal.GREEN, 0.18), (2 * sigma, pal.YELLOW, 0.14)):
         axes[0].fill_between(
             spread.index,
             mu - width,
@@ -1813,8 +1814,8 @@ def plot_pair_window_summary(
             alpha=alpha,
         )
     axes[0].axhline(mu, color="black", linewidth=1.2, label=rf"$\mu = {mu:.4f}$")
-    axes[0].axhline(mu + 2 * sigma, color="orange", linestyle="--", linewidth=0.9)
-    axes[0].axhline(mu - 2 * sigma, color="orange", linestyle="--", linewidth=0.9)
+    axes[0].axhline(mu + 2 * sigma, color=pal.YELLOW, linestyle="--", linewidth=0.9)
+    axes[0].axhline(mu - 2 * sigma, color=pal.YELLOW, linestyle="--", linewidth=0.9)
     axes[0].set_ylabel("Spread")
     axes[0].set_title("Spread: muestra completa vs última ventana")
     axes[0].legend(loc="best")
@@ -1824,7 +1825,7 @@ def plot_pair_window_summary(
         axes[1].plot(
             beta_history.index,
             beta_history,
-            color="darkblue",
+            color=pal.BLUE,
             linewidth=1.0,
             label="Beta walk-forward",
         )
@@ -1838,7 +1839,7 @@ def plot_pair_window_summary(
         )
     axes[1].axhline(
         summary.hedge.beta,
-        color="darkorange",
+        color=pal.ROSE,
         linewidth=1.6,
         label=rf"$\beta$ última ventana = {summary.hedge.beta:.4f}",
     )
@@ -1849,11 +1850,11 @@ def plot_pair_window_summary(
 
     z_recent = (spread - mu) / sigma if sigma > 0 else spread * np.nan
     axes[2].plot(
-        spread.index, z_recent, color="navy", linewidth=1.3, label="z-score (ventana)"
+        spread.index, z_recent, color=pal.BLUE, linewidth=1.3, label="z-score (ventana)"
     )
-    axes[2].axhline(2.0, color="red", linestyle="--", linewidth=1.1, label="±2")
-    axes[2].axhline(-2.0, color="red", linestyle="--", linewidth=1.1)
-    axes[2].axhline(0.0, color="green", linestyle=":", linewidth=1.1, label="salida")
+    axes[2].axhline(2.0, color=pal.ROSE, linestyle="--", linewidth=1.1, label="±2")
+    axes[2].axhline(-2.0, color=pal.ROSE, linestyle="--", linewidth=1.1)
+    axes[2].axhline(0.0, color=pal.GREEN, linestyle=":", linewidth=1.1, label="salida")
     axes[2].set_ylabel("z-score")
     axes[2].set_xlabel("Fecha")
     axes[2].set_title("Z-score de la ventana reciente")

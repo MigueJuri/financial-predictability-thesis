@@ -19,6 +19,7 @@ import pandas as pd
 from scipy.cluster import hierarchy as sch
 from scipy.spatial.distance import squareform
 
+from thesis import palette as pal
 from thesis.config import TRADING_DAYS
 from thesis.plotting import _figsize
 from thesis.volatility import compute_log_vol_target, log_trailing_realized_vol
@@ -26,7 +27,7 @@ from thesis.volatility_models import HARRVModel
 
 VolatilityModel = Literal["ewma", "har_rv"]
 PORTFOLIO_NAMES: tuple[str, str, str] = ("1/N", "1/σ", "1/σ²")
-COLORS: dict[str, str] = {"1/N": "gray", "1/σ": "blue", "1/σ²": "green"}
+COLORS: dict[str, str] = {"1/N": "gray", "1/σ": pal.BLUE, "1/σ²": pal.GREEN}
 
 
 def _tex(name: str) -> str:
@@ -457,7 +458,7 @@ def plot_equity_drawdown(
         ax.plot(cum.index, cum[k], label=_tex(k), color=COLORS.get(k, None), linewidth=1.5)
     if benchmark is not None:
         bench_cum = (1.0 + benchmark).cumprod()
-        ax.plot(bench_cum.index, bench_cum, label="Benchmark", color="red", alpha=0.5)
+        ax.plot(bench_cum.index, bench_cum, label="Benchmark", color=pal.ROSE, alpha=0.5)
     ax.set_title("Riqueza Acumulada (neta de costos)")
     ax.set_ylabel(r"Crecimiento (\$1 invertido)")
     ax.set_yscale("log")
@@ -477,7 +478,7 @@ def plot_equity_drawdown(
         bench_cum = (1.0 + benchmark).cumprod()
         dd_bench = bench_cum / bench_cum.cummax() - 1.0
         ax.plot(
-            dd_bench.index, dd_bench, label="Drawdown Benchmark", color="red", alpha=0.3
+            dd_bench.index, dd_bench, label="Drawdown Benchmark", color=pal.ROSE, alpha=0.3
         )
     ax.set_title("Perfil de Riesgo: Maximum Drawdown")
     ax.set_ylabel("Caída desde máximo")
@@ -514,7 +515,7 @@ def plot_portfolio_composition(
         raise ValueError("weights_df está vacío.")
 
     fig, ax = plt.subplots(figsize=_figsize(figsize, 0.75))
-    cols = plt.cm.tab20(np.linspace(0.0, 1.0, len(weights_df.columns)))
+    cols = pal.categorical(len(weights_df.columns))
     ax.stackplot(
         weights_df.index,
         weights_df.T,
@@ -544,7 +545,7 @@ def plot_portfolio_composition(
     if events is None:
         events = [
             ("2020-03-01", "COVID Crash", "black"),
-            ("2022-01-01", "Inflación/Tasas", "red"),
+            ("2022-01-01", "Inflación/Tasas", pal.ROSE),
         ]
     for date, label, color in events:
         d = pd.to_datetime(date)
@@ -645,7 +646,7 @@ def plot_market_topology(
         labels=period_data.columns,
         ax=ax,
         leaf_rotation=90,
-        above_threshold_color="#AAAAAA",
+        above_threshold_color=pal.GREY,
     )
     ax.set_title(title)
     ax.set_ylabel("Distancia ultramétrica")

@@ -54,6 +54,7 @@ pip install -e ".[dev]"
 │   ├── characterization.py      # Momentos, ACF, EWMA y bootstrap del SPY
 │   ├── gbm.py                   # MLE, bandas y densidad del GBM
 │   ├── sector_composition.py    # Pesos sectoriales del S&P 500 y entropía
+│   ├── palette.py               # Paleta de colores y mapas de color de la tesis
 │   └── plotting.py              # Visualizaciones reutilizables
 │
 ├── tests/                       # Tests del paquete

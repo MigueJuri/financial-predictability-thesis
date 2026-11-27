@@ -696,7 +696,7 @@ fig.savefig(FIG_DIR / "mi_sp500_cluster_sector_summary.pdf")
 # no al mismo valor numérico: Pearson e información mutua tienen unidades
 # distintas y cada barra de color etiqueta las suyas.  Lo comparable entre
 # ambos cuadernos es el patrón de los bloques, no la magnitud.
-CMAP_COMPARABLE = "viridis"
+CMAP_COMPARABLE = "thesis_seq"
 
 fig = plot_sector_reordered_matrix(
     mi_matrix,
@@ -708,6 +708,19 @@ fig = plot_sector_reordered_matrix(
     separator_color=None,
 )
 fig.savefig(FIG_DIR / "mi_sp500_leaf_order_matrix.pdf")
+
+# Versión a media columna (subfiguras de 0.49\textwidth), con el mismo cuerpo de 12 pt.
+fig = plot_sector_reordered_matrix(
+    mi_matrix,
+    order=list(labels_ordered),
+    cmap=CMAP_COMPARABLE,
+    title="MI KSG ordenada por leaf order",
+    cbar_label="MI (nats)",
+    cluster_labels_visible=False,
+    separator_color=None,
+    figsize=(0.49 * W, 0.42 * W),
+)
+fig.savefig(FIG_DIR / "mi_sp500_leaf_order_matrix_half.pdf")
 
 # %%
 # ## Matriz promedio sector × sector

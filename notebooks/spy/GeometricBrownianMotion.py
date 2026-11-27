@@ -96,6 +96,7 @@ from typing import Any
 
 import matplotlib.colors as mcolors
 import matplotlib.dates as mdates
+from thesis import palette as pal
 import matplotlib.pyplot as plt
 import matplotlib.ticker as mticker
 import numpy as np
@@ -263,7 +264,7 @@ outside_95 = (log_grid[:, None] < np.log(bands[0.025])[None, :]) | (
 )
 density_masked = ma.masked_where(outside_95, density)
 
-cmap = mcolors.ListedColormap(plt.cm.Blues(np.linspace(0, 0.8, 256)))
+cmap = mcolors.ListedColormap(pal.CMAP_SEQ(np.linspace(0, 1, 256)))
 cmap.set_bad(alpha=0)
 
 fig_fan, ax = plt.subplots()
@@ -283,7 +284,7 @@ ax.plot(
     median_path,
     linestyle="--",
     linewidth=1,
-    color="#7FDBFF",
+    color=pal.ROSE,
     label="Mediana GBM (post-calibración)",
     zorder=4,
 )
@@ -291,7 +292,7 @@ ax.plot(
     price.index,
     price.values,
     linewidth=1,
-    color="#02001E",
+    color=pal.INK,
     label=CONFIG["ticker"],
     zorder=5,
 )
@@ -377,12 +378,12 @@ ax_sigma.plot(
     rolling_sigma.index,
     rolling_sigma.values,
     linewidth=0.8,
-    color="#1f77b4",
+    color=pal.BLUE,
     label=rf"$\sigma$ local ({CONFIG['rolling_window']}d)",
 )
 ax_sigma.axhline(
     static_sigma,
-    color="red",
+    color=pal.ROSE,
     ls="--",
     lw=1.0,
     label=rf"$\sigma$ estática ({static_sigma:.2f})",
@@ -395,12 +396,12 @@ ax_drift.plot(
     rolling_drift.index,
     rolling_drift.values,
     linewidth=0.8,
-    color="#2ca02c",
+    color=pal.GREEN,
     label=rf"$\mu$ local ({CONFIG['rolling_window']}d)",
 )
 ax_drift.axhline(
     static_drift,
-    color="red",
+    color=pal.ROSE,
     ls="--",
     lw=1.0,
     label=rf"$\mu$ estático ({static_drift:.2f})",
@@ -457,7 +458,7 @@ fig_drift, (ax_time, ax_density) = plt.subplots(
     figsize=(W, 0.4 * W),
 )
 
-sc = ax_time.scatter(drift_v, sigma_v, c=dates_v, cmap="viridis", s=5, alpha=0.5)
+sc = ax_time.scatter(drift_v, sigma_v, c=dates_v, cmap="thesis_time", s=5, alpha=0.5)
 cbar = fig_drift.colorbar(sc, ax=ax_time)
 cbar.ax.yaxis.set_major_formatter(mdates.DateFormatter("%Y"))
 cbar.set_label("Año")
@@ -465,13 +466,13 @@ ax_time.set_xlabel(r"$\mu$ local (anualizado)")
 ax_time.set_ylabel(r"$\sigma$ local (anualizado)")
 ax_time.set_title("Coloreado por fecha")
 
-hb = ax_density.hexbin(drift_v, sigma_v, gridsize=40, cmap="Blues", mincnt=1)
+hb = ax_density.hexbin(drift_v, sigma_v, gridsize=40, cmap="thesis_seq", mincnt=1)
 fig_drift.colorbar(hb, ax=ax_density, label="Observaciones por hexágono")
 x_fit = np.linspace(drift_v.min(), drift_v.max(), 100)
 ax_density.plot(
     x_fit,
     slope * x_fit + intercept,
-    color="red",
+    color=pal.ROSE,
     lw=1.5,
     label=f"Ajuste lineal (pendiente {slope:.2f})",
 )

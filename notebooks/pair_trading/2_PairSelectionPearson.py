@@ -635,7 +635,7 @@ fig.savefig(FIG_DIR / "pearson_sp500_cluster_sector_summary.pdf")
 # Pearson e información mutua tienen unidades distintas, y cada barra de
 # color sigue labeling las suyas.  Lo comparable es el patrón de bloques,
 # no la magnitud.
-CMAP_COMPARABLE = "viridis"
+CMAP_COMPARABLE = "thesis_seq"
 
 mi_order = load_asset_order()
 order = [t for t in mi_order if t in corr_matrix.columns]
@@ -658,6 +658,19 @@ fig = plot_sector_reordered_matrix(
     separator_color = None,
 )
 fig.savefig(FIG_DIR / "pearson_sp500_leaf_order_matrix.pdf")
+
+# Versión a media columna (subfiguras de 0.49\textwidth), con el mismo cuerpo de 12 pt.
+fig = plot_sector_reordered_matrix(
+    corr_matrix_ordered,
+    order=order,
+    cmap=CMAP_COMPARABLE,
+    title="Correlación Pearson ordenada por leaf order",
+    cbar_label="Correlación de Pearson",
+    cluster_labels_visible = False,
+    separator_color = None,
+    figsize=(0.49 * W, 0.42 * W),
+)
+fig.savefig(FIG_DIR / "pearson_sp500_leaf_order_matrix_half.pdf")
 
 # %%
 # ## Matriz promedio sector × sector

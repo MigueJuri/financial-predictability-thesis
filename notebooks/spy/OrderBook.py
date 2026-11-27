@@ -55,6 +55,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from thesis import palette as pal
 import matplotlib.pyplot as plt
 import pandas as pd
 
@@ -181,7 +182,7 @@ if __name__ == "__main__":
         bids_binned["BinMid"].astype(float),
         bids_binned["Volume"],
         width=bar_width,
-        color="forestgreen",
+        color=pal.GREEN,
         alpha=0.75,
         edgecolor="black",
         label="Compra",
@@ -190,7 +191,7 @@ if __name__ == "__main__":
         asks_binned["BinMid"].astype(float),
         asks_binned["Volume"],
         width=bar_width,
-        color="firebrick",
+        color=pal.ROSE,
         alpha=0.75,
         edgecolor="black",
         label="Venta",
@@ -249,7 +250,7 @@ if __name__ == "__main__":
             absolute_bids_agg["BinMid"],
             absolute_bids_agg["Volume"],
             width=bar_width,
-            color="forestgreen",
+            color=pal.GREEN,
             alpha=0.75,
             edgecolor="black",
             label="Compra",
@@ -259,7 +260,7 @@ if __name__ == "__main__":
             absolute_asks_agg["BinMid"],
             absolute_asks_agg["Volume"],
             width=bar_width,
-            color="firebrick",
+            color=pal.ROSE,
             alpha=0.75,
             edgecolor="black",
             label="Venta",
@@ -316,7 +317,7 @@ if __name__ == "__main__":
             snap_bids_agg["BinMid"],
             snap_bids_agg["Volume"],
             width=bar_width,
-            color="forestgreen",
+            color=pal.GREEN,
             alpha=0.75,
             edgecolor="black",
             label="Compra",
@@ -326,7 +327,7 @@ if __name__ == "__main__":
             snap_asks_agg["BinMid"],
             snap_asks_agg["Volume"],
             width=bar_width,
-            color="firebrick",
+            color=pal.ROSE,
             alpha=0.75,
             edgecolor="black",
             label="Venta",
@@ -390,7 +391,7 @@ if __name__ == "__main__":
     mid_ax.plot(
         df_avg["TimeBin"] - CONFIG["start_time"],
         df_avg["MidPrice"],
-        color="navy",
+        color=pal.BLUE,
         linewidth=1.0,
     )
     mid_ax.set_xlabel("Tiempo (s)")

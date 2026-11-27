@@ -24,10 +24,10 @@ W = plt.rcParams["figure.figsize"][0]  # \textwidth en pulgadas
 FIG_DIR = _ROOT / "figures" / "esquema_trend_following"
 FIG_DIR.mkdir(parents=True, exist_ok=True)
 
-C_FAST = "#D55E00"   # media móvil corta
-C_SLOW = "#0072B2"   # media móvil larga
-C_BUY = "#2E8B57"
-C_SELL = "#C0392B"
+C_FAST = "#EE6677"   # media móvil corta
+C_SLOW = "#4477AA"   # media móvil larga
+C_BUY = "#228833"
+C_SELL = "#EE6677"
 C_PRICE = "#9A9A9A"
 
 # %%

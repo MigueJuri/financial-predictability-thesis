@@ -45,6 +45,7 @@ _SRC = _ROOT / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
+from thesis import palette as pal
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -575,23 +576,21 @@ fig = plt.figure()
 equity = results["equity"]
 gross_equity = np.exp(results["gross_return"].cumsum())
 plt.semilogy(
-    equity.index, equity, color="green", linewidth=1.8, label="Estrategia"
+    equity.index, equity, color=pal.GREEN, linewidth=1.8, label="Estrategia"
 )
 if "bh_equity_A" in results.columns:
     plt.plot(
         results.index,
         results["bh_equity_A"],
-        color="orange",
+        color=pal.ROSE,
         linewidth=1.0,
-        linestyle=":",
         label=r"Buy \& Hold A",
     )
     plt.plot(
         results.index,
         results["bh_equity_B"],
-        color="blue",
+        color=pal.PURPLE,
         linewidth=1.0,
-        linestyle=":",
         label=r"Buy \& Hold B",
     )
 # if "bh_equity_SPY" in results.columns:
@@ -604,8 +603,13 @@ if "bh_equity_A" in results.columns:
 #         label="Buy & Hold SPY",
 #     )
 plt.axhline(1.0, color="gray", linewidth=0.8, alpha=0.5)
-plt.ylabel("Curvas de Capital (log scale)")
-plt.title("Curva de capital")
+plt.ylabel("Curvas de capital")
+# Ticks fijos: ``year_axis`` (que corre al guardar) solo reajusta ejes de fechas.
+_years = range(equity.index[0].year + 1, equity.index[-1].year + 1, 3)
+plt.xticks(
+    [pd.Timestamp(year=y, month=1, day=1) for y in _years],
+    [str(y) for y in _years],
+)
 plt.legend(loc="best")
 plt.grid(True, alpha=0.3)
 fig.savefig(FIG_DIR / f"pairs_{TICKER_A}_{TICKER_B}_equity.pdf")

@@ -52,6 +52,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from thesis import palette as pal
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -167,13 +168,12 @@ if __name__ == "__main__":
     labels = snapshot.index.tolist()
     sizes = snapshot.to_numpy(dtype=float)
 
-    # Paleta: colormap perceptual; "Otros" en gris neutro al final.
+    # Paleta: categórica de la tesis; "Otros" en gris neutro al final.
     n = len(labels)
-    cmap = plt.get_cmap("viridis")
-    colors = [cmap(v) for v in np.linspace(0.05, 0.92, n)]
+    colors = pal.categorical(n)
     for i, lab in enumerate(labels):
         if lab.strip().lower() in ("otros", "others"):
-            colors[i] = "#B0B5BA"
+            colors[i] = pal.GREY
 
     donut_fig, donut_ax = plt.subplots(figsize=(W, 0.45 * W))
     wedges, _, autotexts = donut_ax.pie(
@@ -182,22 +182,18 @@ if __name__ == "__main__":
         autopct=lambda p: rf"{p:.1f}\%" if p >= 4 else "",
         startangle=90,
         counterclock=False,
-        pctdistance=0.80,
-        wedgeprops=dict(width=0.38, edgecolor="white", linewidth=2),
+        pctdistance=0.75,
+        wedgeprops=dict(width=0.50, edgecolor="white", linewidth=2),
     )
     for text, wedge in zip(autotexts, wedges):
         r, g, b, _ = wedge.get_facecolor()
         lum = 0.299 * r + 0.587 * g + 0.114 * b
         text.set_color("black" if lum > 0.55 else "white")
 
-    # Texto central: ticker y subtítulo.
+    # Texto central: nombre del índice.
     donut_ax.text(
-        0, 0.06, CONFIG["ticker"],
-        ha="center", va="center", color="#222222",
-    )
-    donut_ax.text(
-        0, -0.12, "Pesos sectoriales",
-        ha="center", va="center", color="#666666",
+        0, 0, r"S\&P 500",
+        ha="center", va="center", color=pal.INK,
     )
 
     # Leyenda con el porcentaje de cada sector.
@@ -372,7 +368,7 @@ if __name__ == "__main__":
     max_entropy = np.log(len(sector_weights.columns))
 
     entropy_fig, entropy_ax = plt.subplots(figsize=(W, 0.5 * W))
-    entropy_ax.plot(entropy.index, entropy.to_numpy(), color="darkred", linewidth=1.5)
+    entropy_ax.plot(entropy.index, entropy.to_numpy(), color=pal.ROSE, linewidth=1.5)
     entropy_ax.axhline(
         max_entropy,
         color="grey",
@@ -431,7 +427,7 @@ if __name__ == "__main__":
     print(top_10_weights.map(lambda weight: f"{weight:.2f}%").to_string())
 
     hhi_fig, hhi_ax = plt.subplots(figsize=(W, 0.5 * W))
-    hhi_ax.plot(hhi.index, hhi.to_numpy(), color="darkgreen", linewidth=1.5)
+    hhi_ax.plot(hhi.index, hhi.to_numpy(), color=pal.GREEN, linewidth=1.5)
     hhi_ax.set_xlabel("Fecha")
     hhi_ax.set_ylabel(r"HHI $= \sum w_i^2$ (adimensional)")
     hhi_ax.grid(True, alpha=0.3)

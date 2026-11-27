@@ -10,6 +10,7 @@
 # %%
 from pathlib import Path
 
+from thesis import palette as pal
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -32,7 +33,7 @@ FIG_DIR.mkdir(parents=True, exist_ok=True)
 DIAGRAM_RC = {"font.size": 10.95}
 
 GREEN, RED, BLUE, ORANGE, GREY, DARK = (
-    "#2E9E5B", "#D1495B", "#2E6F9E", "#E08E2B", "#B8BEC6", "#2B3640",
+    pal.GREEN, pal.ROSE, pal.BLUE, pal.PURPLE, pal.GREY, pal.INK,
 )
 
 # %%

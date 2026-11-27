@@ -8,6 +8,7 @@
 # %%
 from pathlib import Path
 
+from thesis import palette as pal
 import matplotlib.pyplot as plt
 from matplotlib.patches import Circle, FancyArrowPatch, FancyBboxPatch
 
@@ -29,16 +30,16 @@ DIAGRAM_RC = {"font.size": 10.95}
 
 # Paleta sobria (azules + acento cálido para la activación)
 C = {
-    "io": "#1C3B5E",
-    "extract": "#10253B",
+    "io": "#2F5580",
+    "extract": "#1B2F4A",
     "norm_lin": "#52657A",
     "lstm_bg": "#E3EEF9",
-    "lstm_edge": "#1C3B5E",
+    "lstm_edge": "#2F5580",
     "dropout": "#495057",
-    "fc": "#0056B3",
-    "act": "#D97724",
+    "fc": pal.BLUE,
+    "act": pal.ROSE,
     "head_bg": "#F8FAFC",
-    "head_edge": "#4A90E2",
+    "head_edge": "#4477AA",
     "arrow": "#2B303A",
     "dim": "#495057",
 }

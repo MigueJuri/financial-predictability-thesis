@@ -32,7 +32,7 @@ FIG_DIR.mkdir(parents=True, exist_ok=True)
 DIAGRAM_RC = {"font.size": 9, "axes.titlesize": 9, "axes.labelsize": 9,
               "xtick.labelsize": 9, "ytick.labelsize": 9}
 
-C_M, C_F, C_N = "#2E86AB", "#E07A1F", "#B8BEC6"  # momentum, futuro, neutro
+C_M, C_F, C_N = "#4477AA", "#EE6677", "#BBBBBB"  # momentum, futuro, neutro
 
 # %%
 # Retornos log diarios sintéticos con algo de persistencia (drift lento).

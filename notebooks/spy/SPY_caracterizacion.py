@@ -100,6 +100,7 @@ from pathlib import Path
 from typing import Any
 
 import matplotlib.dates as mdates
+from thesis import palette as pal
 import matplotlib.pyplot as plt
 import matplotlib.ticker as mticker
 import numpy as np
@@ -171,13 +172,13 @@ CONFIG: dict[str, Any] = {
     "color_price": "C0",
     "color_hist": "skyblue",
     "color_normal": "r",
-    "color_student": "darkorange",
+    "color_student": pal.ROSE,
     "color_band": "lightgray",
     "color_vol": "C0",
-    "color_high_vol": "red",
+    "color_high_vol": pal.ROSE,
     "color_sigma1": "gold",
     "color_sigma2": "tomato",
-    "color_mu": "navy",
+    "color_mu": pal.BLUE,
     "color_return_ma": "C3",
     # --- Salida ---
     "save_figures": True,

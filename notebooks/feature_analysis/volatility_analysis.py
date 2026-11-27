@@ -33,6 +33,7 @@ if str(_SRC) not in sys.path:
 
 import numpy as np
 import pandas as pd
+from thesis import palette as pal
 import matplotlib.pyplot as plt
 
 from thesis.config import DATA_DIR, END, START, TICKER, TRADING_DAYS
@@ -137,12 +138,12 @@ sector_tickers = {
     "SPY": ["SPY"],
 }
 sector_colors = {
-    "Tecnología": "tab:blue",
-    "Financieros": "tab:green",
-    "Industriales": "tab:orange",
-    "Comunicaciones": "tab:cyan",
-    "Salud": "tab:red",
-    "Consumo Discrecional": "tab:purple",
+    "Tecnología": pal.BLUE,
+    "Financieros": pal.GREEN,
+    "Industriales": pal.ROSE,
+    "Comunicaciones": pal.CYAN,
+    "Salud": pal.ROSE,
+    "Consumo Discrecional": pal.PURPLE,
     "SPY": "black",
 }
 

@@ -48,6 +48,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from thesis import palette as pal
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -335,7 +336,7 @@ if __name__ == "__main__":
 # %%
 if __name__ == "__main__":
     # Estilos de las rectas de cuantiles (editables aquí).
-    quantile_colors: dict[float, str] = {0.10: "green", 0.50: "blue", 0.90: "red"}
+    quantile_colors: dict[float, str] = {0.10: pal.GREEN, 0.50: pal.BLUE, 0.90: pal.ROSE}
     quantile_styles: dict[float, str] = {0.10: "--", 0.50: "-.", 0.90: "--"}
 
     # Anotaciones: fechas -> timestamp (líneas de referencia, no señales).
@@ -382,7 +383,7 @@ if __name__ == "__main__":
     for i, halving_date in enumerate(halving_dates):
         ax1.axvline(
             halving_date,
-            color="purple",
+            color=pal.PURPLE,
             linestyle=":",
             alpha=0.7,
             linewidth=1.5,
@@ -392,7 +393,7 @@ if __name__ == "__main__":
     for i, peak_date in enumerate(peak_dates):
         ax1.axvline(
             peak_date,
-            color="green",
+            color=pal.GREEN,
             linestyle="--",
             alpha=0.7,
             linewidth=1.5,
@@ -402,7 +403,7 @@ if __name__ == "__main__":
     for i, bottom_date in enumerate(bottom_dates):
         ax1.axvline(
             bottom_date,
-            color="red",
+            color=pal.ROSE,
             linestyle="-.",
             alpha=0.5,
             linewidth=1.5,
@@ -565,7 +566,7 @@ if __name__ == "__main__":
         cycle_df["days"],
         cycle_df["band"],
         label=r"$Q_{10}$ Reg",
-        color="green",
+        color=pal.GREEN,
         linewidth=2,
     )
     ax3.set_xscale("log")
@@ -590,14 +591,14 @@ if __name__ == "__main__":
         cycle_df.index,
         cycle_df["resid_ma"],
         label=f"Media móvil centrada ({smooth_window} días)",
-        color="blue",
+        color=pal.BLUE,
         alpha=0.9,
         linewidth=1.6,
     )
     for i, halving_date in enumerate(halving_dates):
         ax4.axvline(
             halving_date,
-            color="purple",
+            color=pal.PURPLE,
             linestyle=":",
             alpha=0.7,
             linewidth=1.5,
