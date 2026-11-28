@@ -13,6 +13,9 @@ Convenciones
 * El timestamp de Alpaca es el **inicio** de la barra.  Las barras se indexan
   por la hora local del mercado (``America/New_York``) sin zona horaria, para
   que las fronteras temporales se interpreten en hora de mercado.
+* Solo se usa la **sesión regular** (09:30–16:00, hora de Nueva York):
+  Alpaca devuelve también barras de pre-market y post-market (04:00–20:00),
+  que :func:`filter_regular_session` descarta.
 * ``rv_intraday`` es la suma de los retornos al cuadrado **dentro de la
   sesión**; el salto de la primera barra del día respecto al cierre del día
   anterior no se incluye.
@@ -35,7 +38,6 @@ import pandas as pd
 from thesis.config import TRADING_DAYS
 from thesis.timeseries import log_returns
 from thesis.volatility import (
-    LOG_COLS,
     OHLCV_COLUMNS,
     compute_volatility_features,
     validate_ohlcv,
@@ -43,6 +45,40 @@ from thesis.volatility import (
 
 #: Zona horaria del mercado de acciones de EE. UU.
 MARKET_TZ: str = "America/New_York"
+
+#: Apertura y cierre de la sesión regular (hora local del mercado).
+SESSION_OPEN: str = "09:30"
+SESSION_CLOSE: str = "16:00"
+
+#: Minutos de una sesión regular completa.
+SESSION_MINUTES: int = 390
+
+
+def filter_regular_session(
+    df: pd.DataFrame,
+    open_time: str = SESSION_OPEN,
+    close_time: str = SESSION_CLOSE,
+) -> pd.DataFrame:
+    """Conserva solo las barras de la sesión regular.
+
+    Como el timestamp de Alpaca marca el **inicio** de la barra, se conservan
+    las barras que empiezan en ``[open_time, close_time)``.  Los días de cierre
+    anticipado (p. ej. 13:00) quedan con menos barras, sin tratamiento
+    especial.
+
+    Parameters
+    ----------
+    df : pd.DataFrame
+        Barras indexadas por hora local del mercado, sin zona horaria.
+    open_time, close_time : str
+        Apertura (inclusive) y cierre (exclusivo) en formato ``HH:MM``.
+
+    Returns
+    -------
+    pd.DataFrame
+        Subconjunto de ``df`` dentro de la sesión regular.
+    """
+    return df.between_time(open_time, close_time, inclusive="left")
 
 
 def _parse_timeframe_minutes(timeframe: str) -> int:
@@ -302,7 +338,10 @@ def download_ohlcv_alpaca(
     return raw
 
 
-def aggregate_intraday_to_daily(df: pd.DataFrame) -> pd.DataFrame:
+def aggregate_intraday_to_daily(
+    df: pd.DataFrame,
+    regular_session: bool = True,
+) -> pd.DataFrame:
     """Reduce barras intradía a un frame diario con ``rv_intraday``.
 
     La agregación OHLCV es la convencional: ``Open`` = primera barra,
@@ -315,6 +354,9 @@ def aggregate_intraday_to_daily(df: pd.DataFrame) -> pd.DataFrame:
     ----------
     df : pd.DataFrame
         Datos intradía validados con columnas OHLCV.
+    regular_session : bool
+        Si es ``True`` (por defecto) se descartan antes las barras fuera de
+        la sesión regular (:func:`filter_regular_session`).
 
     Returns
     -------
@@ -323,6 +365,8 @@ def aggregate_intraday_to_daily(df: pd.DataFrame) -> pd.DataFrame:
         rv_intraday``.
     """
     df = validate_ohlcv(df)
+    if regular_session:
+        df = filter_regular_session(df)
 
     close = df["Close"]
     log_ret = log_returns(close)
@@ -347,8 +391,9 @@ def compute_volatility_features_from_intraday_daily(daily: pd.DataFrame) -> pd.D
 
     Reutiliza :func:`thesis.volatility.compute_volatility_features` sobre el
     OHLCV diario y sobrescribe ``rv_daily``, ``rv_weekly``, ``rv_monthly`` y
-    ``vol_ratio`` con estimadores construidos a partir de ``rv_intraday``.
-    La compresión logarítmica es la misma que en el módulo diario.
+    ``vol_ratio`` con estimadores construidos a partir de ``rv_intraday``
+    (ver :func:`overwrite_rv_features`).  La compresión logarítmica es la
+    misma que en el módulo diario y se aplica una sola vez a cada columna.
 
     Parameters
     ----------
@@ -364,16 +409,49 @@ def compute_volatility_features_from_intraday_daily(daily: pd.DataFrame) -> pd.D
     ohlcv = daily[list(OHLCV_COLUMNS)]
     feat = compute_volatility_features(ohlcv)
 
-    rv = daily["rv_intraday"]
+    return overwrite_rv_features(feat, daily["rv_intraday"], bars_per_day=1)
+
+
+#: Features que :func:`overwrite_rv_features` reconstruye a partir de la RV
+#: intradía (el resto ya sale comprimido de ``compute_volatility_features``).
+RV_FEATURES: tuple[str, ...] = ("rv_daily", "rv_weekly", "rv_monthly", "vol_ratio")
+
+
+def overwrite_rv_features(
+    feat: pd.DataFrame,
+    rv: pd.Series,
+    bars_per_day: int = 1,
+) -> pd.DataFrame:
+    """Sustituye los componentes HAR de ``feat`` por estimadores de ``rv``.
+
+    ``feat`` sale de :func:`thesis.volatility.compute_volatility_features`,
+    que ya comprimió en log las columnas de ``LOG_COLS``.  Aquí solo se
+    recalculan (y se comprimen) las de :data:`RV_FEATURES`; el resto **no**
+    se vuelve a pasar por el log.
+
+    Parameters
+    ----------
+    feat : pd.DataFrame
+        Features con el mismo índice que ``rv``.
+    rv : pd.Series
+        Varianza realizada por periodo (sesión o barra), sin anualizar.
+    bars_per_day : int
+        Periodos por sesión: las ventanas de 5 y 22 sesiones se expresan en
+        ``5 * bars_per_day`` y ``22 * bars_per_day`` periodos.
+
+    Returns
+    -------
+    pd.DataFrame
+        ``feat`` con :data:`RV_FEATURES` reemplazadas (en log).
+    """
+    b = int(bars_per_day)
+    feat = feat.copy()
     feat["rv_daily"] = rv
-    feat["rv_weekly"] = rv.rolling(5, min_periods=5).mean()
-    feat["rv_monthly"] = rv.rolling(22, min_periods=22).mean()
+    feat["rv_weekly"] = rv.rolling(5 * b, min_periods=5 * b).mean()
+    feat["rv_monthly"] = rv.rolling(22 * b, min_periods=22 * b).mean()
     feat["vol_ratio"] = rv / (feat["rv_weekly"] + 1e-10)
-
-    for col in LOG_COLS:
-        if col in feat.columns:
-            feat[col] = np.log(feat[col].clip(lower=1e-12))
-
+    for col in RV_FEATURES:
+        feat[col] = np.log(feat[col].clip(lower=1e-12))
     return feat
 
 

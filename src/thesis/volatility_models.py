@@ -6,6 +6,7 @@ una función de pérdida LINEX asimétrica y el bucle de entrenamiento.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any, ClassVar
 
 import numpy as np
@@ -100,9 +101,14 @@ class LinearLagModel:
     ``lookback * n_features`` variables ya estandarizadas) y el mismo
     objetivo (log-volatilidad estandarizada), pero sin no linealidad ni
     pérdida asimétrica: MCO con constante.
+
+    Con ``alpha > 0`` se estima por ridge (la constante no se penaliza), útil
+    cuando ``lookback * n_features`` es grande frente al número de muestras
+    (barras intradía finas).  ``alpha = 0`` es la MCO original.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, alpha: float = 0.0) -> None:
+        self.alpha = float(alpha)
         self.coef_: np.ndarray | None = None
 
     @staticmethod
@@ -111,10 +117,24 @@ class LinearLagModel:
         return np.column_stack([np.ones(len(flat)), flat])
 
     def fit(self, X_seq: np.ndarray, y: np.ndarray) -> LinearLagModel:
-        """Ajusta por MCO. ``X_seq`` tiene forma ``(N, lookback, n_features)``."""
-        self.coef_, *_ = np.linalg.lstsq(
-            self._design(X_seq), np.asarray(y, dtype=float), rcond=None
-        )
+        """Ajusta por MCO/ridge. ``X_seq`` tiene forma ``(N, lookback, n_features)``."""
+        Z = self._design(X_seq)
+        y = np.asarray(y, dtype=float)
+        if self.alpha == 0.0:
+            self.coef_, *_ = np.linalg.lstsq(Z, y, rcond=None)
+            return self
+        return self.fit_gram(Z.T @ Z, Z.T @ y)
+
+    def fit_gram(self, ztz: np.ndarray, zty: np.ndarray) -> LinearLagModel:
+        """Ajusta a partir de ``Z'Z`` y ``Z'y`` (diseño con constante en la columna 0).
+
+        Permite acumular las matrices por bloques (ver
+        :func:`thesis.volatility_bars.sequence_gram`) y reutilizarlas para
+        varios ``alpha`` sin rehacer el diseño.
+        """
+        penalty = self.alpha * np.eye(len(ztz))
+        penalty[0, 0] = 0.0
+        self.coef_, *_ = np.linalg.lstsq(ztz + penalty, zty, rcond=None)
         return self
 
     def predict(self, X_seq: np.ndarray) -> np.ndarray:
@@ -122,6 +142,68 @@ class LinearLagModel:
         if self.coef_ is None:
             raise RuntimeError("El modelo no está ajustado.")
         return self._design(X_seq) @ self.coef_
+
+
+class WindowBatchLoader:
+    """Batches de secuencias tomadas al vuelo de una matriz de barras.
+
+    Equivale a un ``DataLoader`` sobre ``make_bar_sequences(X, origins, L)``
+    pero sin materializar todas las secuencias (con barras finas y un origen
+    por barra serían cientos de MB).  Cada batch es una copia de las
+    ventanas ``X[i - L + 1 : i + 1]`` de sus orígenes.
+
+    El barajado usa el generador global de ``torch``, así que la semilla de
+    :func:`set_volatility_seed` lo hace reproducible.
+
+    Parameters
+    ----------
+    X : np.ndarray
+        Features por barra, forma ``(n_bars, k)``.
+    origins : np.ndarray
+        Índice de la última barra de cada secuencia.
+    y : np.ndarray
+        Target de cada origen.
+    lookback : int
+        Barras por secuencia.
+    batch_size : int
+        Tamaño del batch.
+    shuffle, drop_last : bool
+        Como en ``torch.utils.data.DataLoader``.
+    """
+
+    def __init__(
+        self,
+        X: np.ndarray,
+        origins: np.ndarray,
+        y: np.ndarray,
+        lookback: int,
+        batch_size: int,
+        shuffle: bool = True,
+        drop_last: bool = True,
+    ) -> None:
+        origins = np.asarray(origins, dtype=np.int64)
+        if len(origins) and origins.min() < lookback - 1:
+            raise ValueError("Hay orígenes sin historia suficiente para el lookback.")
+        # Vista (n - L + 1, L, k) sin copia.
+        self._windows = torch.from_numpy(np.ascontiguousarray(X, dtype=np.float32)).unfold(
+            0, lookback, 1
+        ).transpose(1, 2)
+        self._starts = torch.from_numpy(origins - lookback + 1)
+        self._y = torch.from_numpy(np.asarray(y, dtype=np.float32))
+        self.batch_size = int(batch_size)
+        self.shuffle = shuffle
+        self.drop_last = drop_last
+
+    def __len__(self) -> int:
+        n = len(self._starts)
+        return n // self.batch_size if self.drop_last else -(-n // self.batch_size)
+
+    def __iter__(self):
+        n = len(self._starts)
+        order = torch.randperm(n) if self.shuffle else torch.arange(n)
+        for k in range(len(self)):
+            sel = order[k * self.batch_size : (k + 1) * self.batch_size]
+            yield self._windows[self._starts[sel]].contiguous(), self._y[sel]
 
 
 class VolatilityLSTM(nn.Module):
@@ -214,6 +296,8 @@ def train_lstm(
     config: dict[str, Any],
     device: torch.device,
     criterion: nn.Module | None = None,
+    epoch_callback: Callable[[int, float], None] | None = None,
+    verbose: bool = True,
 ) -> dict[str, list[float]]:
     """Entrena la LSTM con early stopping y checkpointing.
 
@@ -233,6 +317,13 @@ def train_lstm(
         Dispositivo de entrenamiento.
     criterion : nn.Module | None
         Función de pérdida.  Si es ``None`` se usa ``ExponentialAsymmetricLoss``.
+    epoch_callback : Callable[[int, float], None] | None
+        Se llama al final de cada época con ``(época, pérdida de validación)``,
+        después de guardar el checkpoint.  Sirve para la poda de Optuna: si
+        lanza una excepción, el entrenamiento se interrumpe y la excepción se
+        propaga.
+    verbose : bool
+        Si es ``False`` no imprime el progreso.
 
     Returns
     -------
@@ -301,23 +392,28 @@ def train_lstm(
         else:
             patience_ctr += 1
 
-        if (epoch + 1) % 20 == 0:
+        if epoch_callback is not None:
+            epoch_callback(epoch, val_loss)
+
+        if verbose and (epoch + 1) % 20 == 0:
             print(
                 f"  Época {epoch + 1:3d} | "
                 f"train: {avg_train:.6f} | val: {val_loss:.6f} (LINEX)"
             )
 
         if patience_ctr >= config["patience"] and epoch >= config["min_epochs"]:
-            print(
-                f"  Detención temprana en época {epoch + 1}. "
-                f"Mejor val LINEX loss: {best_val:.6f}"
-            )
+            if verbose:
+                print(
+                    f"  Detención temprana en época {epoch + 1}. "
+                    f"Mejor val LINEX loss: {best_val:.6f}"
+                )
             break
 
     clip_pct = 100.0 * clip_count / max(total_batches, 1)
-    print(f"  Gradient clipping activado: {clip_pct:.1f}% de los batches.")
-    if clip_pct > 5.0:
-        print("  *** ALERTA: clipping > 5%. Considerar reducir lr. ***")
+    if verbose:
+        print(f"  Gradient clipping activado: {clip_pct:.1f}% de los batches.")
+        if clip_pct > 5.0:
+            print("  *** ALERTA: clipping > 5%. Considerar reducir lr. ***")
 
     model.load_state_dict(torch.load(config["model_path"], map_location=device))
     model.eval()

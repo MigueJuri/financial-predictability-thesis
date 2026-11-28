@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from thesis.volatility import compute_volatility_features
+from thesis.volatility import compute_volatility_features, validate_ohlcv
 from thesis.volatility_intraday import (
     aggregate_intraday_to_daily,
     build_volatility_dataset_from_intraday,
@@ -20,7 +20,7 @@ from thesis.volatility_intraday import (
 
 
 def _make_intraday(n_bars: int = 26 * 40, seed: int = 0) -> pd.DataFrame:
-    """Serie OHLCV sintética de barras de 15 minutos."""
+    """Serie OHLCV sintética de barras de 15 minutos en sesión regular."""
     rng = np.random.default_rng(seed)
     returns = rng.normal(0.0, 0.002, n_bars)
     close = 100.0 * np.exp(np.cumsum(returns))
@@ -28,7 +28,11 @@ def _make_intraday(n_bars: int = 26 * 40, seed: int = 0) -> pd.DataFrame:
     low = close / (1 + rng.uniform(0.0005, 0.004, n_bars))
     open_ = close * (1 + rng.normal(0, 0.001, n_bars))
     volume = rng.integers(100_000, 1_000_000, n_bars)
-    index = pd.date_range("2020-01-01 09:30", periods=n_bars, freq="15min")
+    # Sesiones regulares de 26 barras (09:30–15:45) en días hábiles.
+    n_days = -(-n_bars // 26)
+    days = pd.bdate_range("2020-01-01", periods=n_days)
+    offsets = pd.timedelta_range("09:30:00", periods=26, freq="15min")
+    index = pd.DatetimeIndex([d + o for d in days for o in offsets])[:n_bars]
     return pd.DataFrame(
         {"Open": open_, "High": high, "Low": low, "Close": close, "Volume": volume},
         index=index,
@@ -43,7 +47,8 @@ def test_aggregate_intraday_to_daily_ohlcv() -> None:
     assert list(daily.columns) == ["Open", "High", "Low", "Close", "Volume", "rv_intraday"]
     assert len(daily) == df.index.normalize().nunique()
 
-    for day, group in df.groupby(pd.Grouper(freq="D")):
+    # ``validate_ohlcv`` reconstruye la consistencia OHLC antes de agregar.
+    for day, group in validate_ohlcv(df).groupby(pd.Grouper(freq="D")):
         if day not in daily.index:
             continue
         row = daily.loc[day]
@@ -256,3 +261,48 @@ def test_download_ohlcv_alpaca_caches_to_disk(monkeypatch, tmp_path) -> None:
     df2 = download_ohlcv_alpaca("SPY", start="2020-01-01", cache_dir=tmp_path)
     assert len(calls) == 1
     pd.testing.assert_frame_equal(df1, df2)
+
+
+def test_aggregate_intraday_to_daily_drops_extended_hours() -> None:
+    """Las barras de pre-market y post-market no entran en el agregado diario."""
+    idx = pd.to_datetime(
+        [
+            "2020-01-02 04:00",
+            "2020-01-02 09:30",
+            "2020-01-02 15:45",
+            "2020-01-02 16:00",
+            "2020-01-02 19:45",
+        ]
+    )
+    df = pd.DataFrame(
+        {
+            "Open": [90.0, 100.0, 101.0, 120.0, 130.0],
+            "High": [91.0, 101.0, 102.0, 121.0, 131.0],
+            "Low": [89.0, 99.0, 100.0, 119.0, 129.0],
+            "Close": [90.0, 100.5, 101.5, 120.0, 130.0],
+            "Volume": [1, 10, 20, 1000, 1000],
+        },
+        index=idx,
+    )
+    daily = aggregate_intraday_to_daily(df)
+    row = daily.loc["2020-01-02"]
+    assert row["Open"] == 100.0
+    assert row["Close"] == 101.5
+    assert row["Volume"] == 30
+    assert row["rv_intraday"] == pytest.approx(np.log(101.5 / 100.5) ** 2)
+
+    full = aggregate_intraday_to_daily(df, regular_session=False)
+    assert full.loc["2020-01-02", "Open"] == 90.0
+
+
+def test_features_from_intraday_daily_log_applied_once() -> None:
+    """Las features que no son RV no se comprimen en log dos veces."""
+    df = _make_intraday(26 * 60)
+    daily = aggregate_intraday_to_daily(df)
+    feat = compute_volatility_features_from_intraday_daily(daily).dropna()
+    plain = compute_volatility_features(
+        daily[["Open", "High", "Low", "Close", "Volume"]]
+    ).reindex(feat.index)
+    for col in ["parkinson_vol", "gk_vol", "intraday_range", "rel_volume", "volume_trend"]:
+        np.testing.assert_allclose(feat[col], plain[col], rtol=1e-12)
+        assert feat[col].std() > 0

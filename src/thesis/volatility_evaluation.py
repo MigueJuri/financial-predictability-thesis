@@ -101,6 +101,7 @@ def diebold_mariano_test(
     e1: np.ndarray,
     e2: np.ndarray,
     h: int = 5,
+    labels: tuple[str, str] = ("LSTM", "HAR-RV"),
 ) -> dict[str, float]:
     """Test de Diebold-Mariano (1995) para igualdad de precisión predictiva.
 
@@ -113,7 +114,10 @@ def diebold_mariano_test(
     e2 : np.ndarray
         Residuos del modelo 2 (HAR-RV).
     h : int
-        Horizonte de predicción, determina los rezagos HAC.
+        Horizonte de predicción, determina los rezagos HAC.  Con pronósticos
+        no solapados los errores no tienen la estructura MA(h-1): usar 1.
+    labels : tuple[str, str]
+        Nombres de los modelos 1 y 2 para el reporte impreso.
 
     Returns
     -------
@@ -134,11 +138,13 @@ def diebold_mariano_test(
     dm_stat = d_bar / se
     dm_pval = 2.0 * (1.0 - stats.norm.cdf(abs(dm_stat)))
 
-    direction = "LSTM más preciso" if dm_stat < 0 else "HAR-RV más preciso"
+    name1, name2 = labels
+    direction = f"{name1} más preciso" if dm_stat < 0 else f"{name2} más preciso"
     sig = "SIGNIFICATIVO" if dm_pval < 0.05 else "no significativo"
 
     print(
-        f"\n[TEST DM] LSTM vs HAR-RV: stat = {dm_stat:.4f}, p = {dm_pval:.4f}  [{sig}]"
+        f"\n[TEST DM] {name1} vs {name2}: stat = {dm_stat:.4f}, "
+        f"p = {dm_pval:.4f}  [{sig}]"
     )
     print(f"  ({direction} bajo criterio MSE)")
 
@@ -264,6 +270,7 @@ def run_vol_timing_backtest(
     mom_window: int = 252,
     ret_warmup: np.ndarray | None = None,
     rf_annual: float = 0.0,
+    rebalance_every: int = 1,
 ) -> dict[str, Any]:
     """Estrategia de vol-timing sobre una señal de momentum.
 
@@ -305,6 +312,13 @@ def run_vol_timing_backtest(
         completar la ventana de momentum (no se operan).
     rf_annual : float
         Tasa libre de riesgo anual para los Sharpe (ver :func:`sharpe_ratio`).
+    rebalance_every : int
+        Periodos entre rebalanceos.  Con ``1`` (por defecto) ``pred_vol``
+        trae un valor por periodo.  Con ``H > 1`` hay un pronóstico por
+        bloque de ``H`` periodos (pronósticos no solapados):
+        ``len(pred_vol) == ceil(len(ret) / H)``; el signo del momentum y
+        la escala se fijan al inicio de cada bloque (con información hasta
+        el periodo anterior) y se mantienen durante el bloque.
 
     Returns
     -------
@@ -312,8 +326,22 @@ def run_vol_timing_backtest(
         Series de retornos **simples** netos de costos y métricas de
         Vol-Timed, baseline y buy & hold.
     """
-    n = len(pred_vol)
-    ret_arr = np.asarray(ret, dtype=float)[:n]
+    H = int(rebalance_every)
+    if H < 1:
+        raise ValueError(f"rebalance_every debe ser >= 1, no {rebalance_every!r}")
+    pred_vol = np.asarray(pred_vol, dtype=float)
+    if H == 1:
+        n = len(pred_vol)
+        ret_arr = np.asarray(ret, dtype=float)[:n]
+    else:
+        ret_arr = np.asarray(ret, dtype=float)
+        n = len(ret_arr)
+        if len(pred_vol) != -(-n // H):
+            raise ValueError(
+                f"Con rebalance_every={H} se esperan {-(-n // H)} pronósticos "
+                f"para {n} retornos, no {len(pred_vol)}."
+            )
+        pred_vol = np.repeat(pred_vol, H)[:n]
 
     # Señal de momentum: media móvil de los retornos con desplazamiento de una
     # barra, de modo que la posición de ``t`` use sólo información de ``t-1``
@@ -332,6 +360,9 @@ def run_vol_timing_backtest(
         .iloc[len(warm) :]
     )
     sig = np.sign(mom.fillna(0.0).to_numpy())
+    if H > 1:
+        # La señal se decide al inicio de cada bloque y se mantiene.
+        sig = np.repeat(sig[::H], H)[:n]
 
     vol_scale = pred_vol / sigma_bar
 

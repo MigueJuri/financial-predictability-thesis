@@ -123,17 +123,26 @@ def download_ohlcv(
     return validate_ohlcv(raw)
 
 
-def compute_volatility_features(df: pd.DataFrame) -> pd.DataFrame:
+def compute_volatility_features(
+    df: pd.DataFrame,
+    bars_per_day: int = 1,
+) -> pd.DataFrame:
     """Construye características predictoras causales de volatilidad.
 
     Las características incluyen componentes HAR-RV (Corsi, 2009),
     estimadores de Parkinson y Garman-Klass, RSI, métricas de volumen,
     rango intradía, gap de apertura y estadísticos de retornos recientes.
 
+    Las ventanas están expresadas en **sesiones** (5, 14, 20 y 22) y se
+    convierten a barras multiplicándolas por ``bars_per_day``.  Con
+    ``bars_per_day=1`` (datos diarios) el resultado es el de siempre.
+
     Parameters
     ----------
     df : pd.DataFrame
         Datos OHLCV validados.
+    bars_per_day : int
+        Barras por sesión de ``df`` (1 para datos diarios).
 
     Returns
     -------
@@ -142,6 +151,9 @@ def compute_volatility_features(df: pd.DataFrame) -> pd.DataFrame:
         ``NaN`` por las ventanas de warm-up.
     """
     feat = pd.DataFrame(index=df.index)
+    b = int(bars_per_day)
+    if b < 1:
+        raise ValueError(f"bars_per_day debe ser >= 1, no {bars_per_day!r}")
 
     log_ret = log_returns(df["Close"])
     feat["log_return"] = log_ret
@@ -149,43 +161,43 @@ def compute_volatility_features(df: pd.DataFrame) -> pd.DataFrame:
     # Componentes HAR-RV: ventanas que incluyen el día corriente.
     rv_sq = log_ret**2
     feat["rv_daily"] = rv_sq
-    feat["rv_weekly"] = rv_sq.rolling(5, min_periods=5).mean()
-    feat["rv_monthly"] = rv_sq.rolling(22, min_periods=22).mean()
+    feat["rv_weekly"] = rv_sq.rolling(5 * b, min_periods=5 * b).mean()
+    feat["rv_monthly"] = rv_sq.rolling(22 * b, min_periods=22 * b).mean()
 
     # Predictores del HAR-RV tal como los define la tesis (ec. HAR-RV):
     # ln σ_t^(k) para k = 1, 5 y 22 días (ventanas anidadas, como en Corsi),
     # con σ sin anualizar.  No forman parte de LOG_COLS (ya están en log).
     for name, k in (("har_d", 1), ("har_w", 5), ("har_m", 22)):
-        var_k = rv_sq.rolling(k, min_periods=k).mean()
+        var_k = rv_sq.rolling(k * b, min_periods=k * b).mean()
         feat[name] = 0.5 * np.log(var_k.clip(lower=1e-12))
 
-    feat["vol_20"] = log_ret.rolling(20, min_periods=20).std() * np.sqrt(TRADING_DAYS)
+    feat["vol_20"] = log_ret.rolling(20 * b, min_periods=20 * b).std() * np.sqrt(TRADING_DAYS * b)
     feat["vol_ratio"] = feat["rv_daily"] / (feat["rv_weekly"] + 1e-10)
 
     # Estimador Parkinson con corrección C2.
     hl_log_sq = np.log(df["High"] / df["Low"]) ** 2
     feat["parkinson_vol"] = np.sqrt(
-        hl_log_sq.rolling(20, min_periods=20).mean() / (4.0 * np.log(2))
+        hl_log_sq.rolling(20 * b, min_periods=20 * b).mean() / (4.0 * np.log(2))
     )
 
     # Estimador Garman-Klass.
     hl2 = 0.5 * np.log(df["High"] / df["Low"]) ** 2
     co2 = (2.0 * np.log(2) - 1.0) * np.log(df["Close"] / df["Open"]) ** 2
     feat["gk_vol"] = np.sqrt(
-        (hl2 - co2).clip(lower=0).rolling(20, min_periods=20).mean()
+        (hl2 - co2).clip(lower=0).rolling(20 * b, min_periods=20 * b).mean()
     )
 
     # RSI 14 días normalizado a [0, 1].
     delta = df["Close"].diff()
-    gain = delta.clip(lower=0).rolling(14, min_periods=14).mean()
-    loss = (-delta.clip(upper=0)).rolling(14, min_periods=14).mean()
+    gain = delta.clip(lower=0).rolling(14 * b, min_periods=14 * b).mean()
+    loss = (-delta.clip(upper=0)).rolling(14 * b, min_periods=14 * b).mean()
     rs = gain / (loss + 1e-10)
     feat["rsi_14"] = (100.0 - 100.0 / (1.0 + rs)) / 100.0
 
     # Volumen relativo y tendencia.
-    vol_ma20 = df["Volume"].rolling(20, min_periods=20).mean()
+    vol_ma20 = df["Volume"].rolling(20 * b, min_periods=20 * b).mean()
     feat["rel_volume"] = df["Volume"] / (vol_ma20 + 1e-10)
-    feat["volume_trend"] = df["Volume"].rolling(5, min_periods=5).mean() / (
+    feat["volume_trend"] = df["Volume"].rolling(5 * b, min_periods=5 * b).mean() / (
         vol_ma20 + 1e-10
     )
 
@@ -196,8 +208,8 @@ def compute_volatility_features(df: pd.DataFrame) -> pd.DataFrame:
     feat["gap"] = (df["Open"] - df["Close"].shift(1)) / df["Close"].shift(1)
 
     # Estadísticos de retornos recientes.
-    feat["skew_5"] = log_ret.rolling(5, min_periods=5).skew()
-    feat["mean_ret_5"] = log_ret.rolling(5, min_periods=5).mean()
+    feat["skew_5"] = log_ret.rolling(5 * b, min_periods=5 * b).skew()
+    feat["mean_ret_5"] = log_ret.rolling(5 * b, min_periods=5 * b).mean()
 
     # Compresión logarítmica de variables estrictamente positivas.
     for col in LOG_COLS:

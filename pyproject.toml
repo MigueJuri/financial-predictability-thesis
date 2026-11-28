@@ -19,6 +19,7 @@ dependencies = [
     "requests>=2.31.0",
     "lxml>=5.0.0",
     "alpaca-py>=0.42.0",
+    "optuna>=5.1.0",
 ]
 
 [project.optional-dependencies]
