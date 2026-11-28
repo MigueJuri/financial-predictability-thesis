@@ -137,8 +137,14 @@ def plot_correlation_matrix(
     cbar_label: str = "Correlación",
     cmap: str = "thesis_div",
     figsize: tuple[float, float] | None = None,
+    mark_cell: tuple[int, int] | None = None,
 ) -> plt.Figure | None:
-    """Heatmap de la matriz de correlación con ticks en fracciones de año."""
+    """Heatmap de la matriz de correlación con ticks en fracciones de año.
+
+    ``mark_cell=(tau_p, tau_f)`` encuadra la celda de la malla más cercana a
+    esas ventanas (en días), p. ej. la celda fija con la que se informan los
+    predictores en el texto.
+    """
     fig, ax = plt.subplots(figsize=figsize)
     sns.heatmap(
         corr_matrix, cmap=cmap, center=0, cbar_kws={"label": cbar_label}, ax=ax
@@ -162,6 +168,12 @@ def plot_correlation_matrix(
 
     ax.set_xlabel(xlabel)
     ax.set_ylabel(ylabel)
+    if mark_cell is not None:
+        ix = int(np.argmin(np.abs(np.asarray(lookbacks) - mark_cell[0])))
+        iy = int(np.argmin(np.abs(np.asarray(lookaheads) - mark_cell[1])))
+        ax.add_patch(
+            plt.Rectangle((ix, iy), 1, 1, fill=False, edgecolor="black", linewidth=1.5)
+        )
     ax.invert_yaxis()
     _center_square_heatmap(fig, ax)
     return fig
@@ -998,7 +1010,7 @@ def plot_pair_overview(
         spread.values,
         color=pal.BLUE,
         linewidth=1,
-        label=r"$Z_t$",
+        label=r"$z_t$",
     )
     if ou_params is not None:
         mu = ou_params.mu
@@ -1025,7 +1037,7 @@ def plot_pair_overview(
             linestyle="--",
             label="Media muestral",
         )
-    axes[1].set_ylabel(r"$Z_t$")
+    axes[1].set_ylabel(r"$z_t$")
     axes[1].set_xlabel("Fecha")
     axes[1].legend(
         loc="lower center", bbox_to_anchor=(0.5, 1.0), ncol=4, frameon=False

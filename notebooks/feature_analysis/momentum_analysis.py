@@ -48,6 +48,7 @@ from thesis.correlation import (
     bootstrap_momentum_forward_correlation,
     compute_correlation_matrix,
     compute_cross_sectional_correlation,
+    fixed_cell_correlation,
 )
 from thesis.timeseries import log_returns, simple_returns
 
@@ -152,8 +153,16 @@ fig = plot_correlation_matrix(
     mom_corr_matrix, lookbacks, lookaheads,
     title="Momentum–Forward Pearson Correlation",
     cbar_label="Correlación de Pearson",
+    mark_cell=(TRADING_DAYS, TRADING_DAYS),  # celda fija de un año
 )
 fig.savefig(FIG_DIR / "momentum_spy_corr_matrix.pdf")
+
+# Celda fija τ_p = τ_f = 252 d con IC por bloques (la que se informa en el texto).
+cell = fixed_cell_correlation(
+    log_ret, log_ret, TRADING_DAYS, TRADING_DAYS,
+    feature_op="sum", correlation="pearson", seed=SEED,
+)
+print(f"Celda fija (252 d, 252 d): {cell}")
 
 # %%
 # ## Correlación momentum–retorno futuro en $\tau$ simétrico con banda nula

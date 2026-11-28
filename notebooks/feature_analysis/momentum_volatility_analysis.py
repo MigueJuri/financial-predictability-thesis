@@ -49,7 +49,7 @@ import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 
-from thesis.config import DATA_DIR, END, START, TICKER, TRADING_DAYS
+from thesis.config import DATA_DIR, END, SEED, START, TICKER, TRADING_DAYS
 from thesis.market_data import load_multiple_prices, load_single_price
 from thesis.plotting import (
     plot_correlation_matrix,
@@ -60,6 +60,7 @@ from thesis.plotting import (
 from thesis.correlation import (
     compute_correlation_matrix,
     compute_cross_sectional_correlation,
+    fixed_cell_correlation,
 )
 from thesis.features import (
     future_return_over_past_volatility,
@@ -174,8 +175,19 @@ fig = plot_correlation_matrix(
     xlabel=r"$\tau_p$",
     ylabel=r"$\tau_f$",
     cbar_label="Correlación de Pearson",
+    mark_cell=(TRADING_DAYS, TRADING_DAYS),  # celda fija de un año
 )
 fig.savefig(FIG_DIR / "momentum_volatility_spy_corr_matrix.pdf")
+
+# Celda fija τ_p = τ_f = 252 d con IC por bloques (la que se informa en el texto).
+cell = fixed_cell_correlation(
+    log_ret.shift(1), log_ret, TRADING_DAYS, TRADING_DAYS,
+    feature_op=scaled_return_op,
+    target_transform=future_return_over_past_volatility,
+    target_window_type="fixed",
+    correlation="pearson", seed=SEED,
+)
+print(f"Celda fija (252 d, 252 d): {cell}")
 
 # %%
 # ## Configuración del experimento
