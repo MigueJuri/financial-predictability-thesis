@@ -182,8 +182,8 @@ if __name__ == "__main__":
         autopct=lambda p: rf"{p:.1f}\%" if p >= 4 else "",
         startangle=90,
         counterclock=False,
-        pctdistance=0.75,
-        wedgeprops=dict(width=0.50, edgecolor="white", linewidth=2),
+        pctdistance=0.825,
+        wedgeprops=dict(width=0.35, edgecolor="white", linewidth=2),
     )
     for text, wedge in zip(autotexts, wedges):
         r, g, b, _ = wedge.get_facecolor()
@@ -192,7 +192,7 @@ if __name__ == "__main__":
 
     # Texto central: nombre del índice.
     donut_ax.text(
-        0, 0, r"S\&P 500",
+        0, 0, "SPY",
         ha="center", va="center", color=pal.INK,
     )
 
