@@ -478,6 +478,53 @@ def scale_splits(
     }
 
 
+def pca_splits(
+    X_train: np.ndarray,
+    X_val: np.ndarray,
+    X_test: np.ndarray,
+    n_components: float | None = 0.95,
+    seed: int | None = None,
+) -> dict[str, Any]:
+    """Proyecta train/val/test sobre las componentes principales del train.
+
+    El PCA se ajusta **solo** con ``X_train`` (sin look-ahead) y se aplica a
+    val/test.  Se espera que las entradas ya estén estandarizadas (p. ej. con
+    :func:`scale_splits`); las componentes resultantes están centradas en el
+    train pero **no** blanqueadas (su varianza es la de cada componente).
+
+    Parameters
+    ----------
+    X_train, X_val, X_test : np.ndarray
+        Features estandarizadas de cada partición, forma ``(n, p)``.
+    n_components : int | float | None
+        Número de componentes (``int``), fracción de varianza explicada a
+        retener (``float`` en ``(0, 1)``) o ``None`` para conservar todas.
+    seed : int | None
+        Semilla del solver de ``sklearn`` (relevante solo para solvers
+        aleatorizados).
+
+    Returns
+    -------
+    dict
+        ``X_train``/``X_val``/``X_test`` proyectados (``float32``, forma
+        ``(n, k)``), el objeto ``PCA`` ajustado y ``explained_variance_ratio``.
+    """
+    from sklearn.decomposition import PCA
+
+    pca = PCA(n_components=n_components, random_state=seed)
+    X_train_p = pca.fit_transform(X_train).astype(np.float32)
+    X_val_p = pca.transform(X_val).astype(np.float32)
+    X_test_p = pca.transform(X_test).astype(np.float32)
+
+    return {
+        "X_train": X_train_p,
+        "X_val": X_val_p,
+        "X_test": X_test_p,
+        "pca": pca,
+        "explained_variance_ratio": pca.explained_variance_ratio_,
+    }
+
+
 def count_extreme_moves(
     df: pd.DataFrame,
     threshold: float = 0.15,

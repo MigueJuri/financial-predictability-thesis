@@ -18,6 +18,7 @@ from thesis.volatility import (
     count_extreme_moves,
     download_ohlcv,
     make_sequences,
+    pca_splits,
     purge_boundary_labels,
     scale_splits,
     temporal_split,
@@ -205,6 +206,24 @@ def test_scale_splits_zero_mean_unit_variance() -> None:
     np.testing.assert_allclose(scaled["X_train"].std(axis=0), 1, atol=1e-6)
     np.testing.assert_allclose(scaled["y_train"].mean(), 0, atol=1e-6)
     np.testing.assert_allclose(scaled["y_train"].std(), 1, atol=1e-6)
+
+
+def test_pca_splits_fit_on_train_only() -> None:
+    rng = np.random.default_rng(0)
+    # Dos factores latentes + ruido → 5 features muy correlacionadas.
+    f = rng.normal(size=(200, 2))
+    X = f @ rng.normal(size=(2, 5)) + 0.05 * rng.normal(size=(200, 5))
+    X_train, X_val, X_test = X[:120], X[120:160], X[160:]
+    X_val = X_val + 100.0  # desplazar val no debe afectar el ajuste
+
+    out = pca_splits(X_train, X_val, X_test, n_components=0.95, seed=0)
+    k = out["X_train"].shape[1]
+    assert k == 2
+    assert out["X_val"].shape == (40, k) and out["X_test"].shape == (40, k)
+    assert out["X_train"].dtype == np.float32
+    assert out["explained_variance_ratio"].sum() >= 0.95
+    np.testing.assert_allclose(out["X_train"].mean(axis=0), 0, atol=1e-5)
+    np.testing.assert_allclose(out["pca"].mean_, X_train.mean(axis=0))
 
 
 def test_count_extreme_moves() -> None:

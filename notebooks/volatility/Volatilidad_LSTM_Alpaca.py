@@ -19,7 +19,9 @@
 # **Alpaca** (feed SIP) y las reduce a **estimadores diarios** antes de
 # entrenar la LSTM.  La estructura final es idéntica a la versión diaria:
 # secuencias de ``lookback=5`` días, 13 features y target de volatilidad
-# realizada forward a 5 días.
+# realizada forward a 5 días.  Tras estandarizarlas, las features se
+# proyectan sobre sus componentes principales (PCA ajustado solo en train,
+# ``pca_components`` en :data:`CONFIG`); esas componentes alimentan a la LSTM.
 #
 # Diferencias clave respecto al cuaderno diario:
 #
@@ -83,6 +85,7 @@ from thesis.volatility import (
     align_har_features_with_sequences,
     count_extreme_moves,
     make_sequences,
+    pca_splits,
     purge_boundary_labels,
     scale_splits,
     temporal_split,
@@ -139,6 +142,10 @@ CONFIG: dict[str, Any] = {
         "skew_5",
         "mean_ret_5",
     ],
+    # PCA sobre las features estandarizadas (ajustado solo en train):
+    # float en (0, 1) = fracción de varianza a retener; int = nº de
+    # componentes; None = todas las componentes (solo rotación).
+    "pca_components": 0.95,
     # Arquitectura
     "hidden": 12,
     "dropout": 0.2,
@@ -156,6 +163,7 @@ CONFIG: dict[str, Any] = {
     "model_path": "lstm_vol_alpaca_model.pt",
     "scaler_path": "lstm_vol_alpaca_scaler.pkl",
     "target_scaler_path": "lstm_vol_alpaca_target_scaler.pkl",
+    "pca_path": "lstm_vol_alpaca_pca.pkl",
     "metrics_path": "metrics_alpaca.csv",
     "config_path": "lstm_vol_alpaca_config.json",
     "seed": SEED,
@@ -176,6 +184,7 @@ _FINGERPRINT_KEYS: tuple[str, ...] = (
     "smoothing_window",
     "linex_b",
     "features",
+    "pca_components",
     "hidden",
     "dropout",
     "batch_size",
@@ -194,6 +203,7 @@ _OUTPUT_PATH_KEYS: tuple[str, ...] = (
     "model_path",
     "scaler_path",
     "target_scaler_path",
+    "pca_path",
     "metrics_path",
     "config_path",
 )
@@ -261,7 +271,8 @@ def prepare_data(config: dict[str, Any] | None = None) -> dict[str, Any]:
     Descarga las barras de Alpaca (con caché de precios), construye el
     dataset de volatilidad a partir de estimadores diarios, hace la división
     temporal train/val/test, purga las filas cuyos labels cruzan la frontera
-    del split, escala los splits (el escalador se ajusta **solo** con el
+    del split, escala los splits, proyecta las features estandarizadas sobre
+    sus componentes principales (escalador y PCA se ajustan **solo** con el
     train), arma las secuencias para la LSTM y ajusta el baseline HAR-RV.  No
     entrena la LSTM ni produce predicciones.
 
@@ -269,7 +280,10 @@ def prepare_data(config: dict[str, Any] | None = None) -> dict[str, Any]:
     --------
     ``target_log_vol`` es el log de la volatilidad realizada *forward*
     anualizada; los arrays ``X_*_s`` / ``y_*_s`` están estandarizados con la
-    media y la desviación estándar del **train**.
+    media y la desviación estándar del **train**.  ``X_*_pca`` son las
+    proyecciones de ``X_*_s`` sobre las componentes principales del train
+    (adimensionales, no blanqueadas) y son las que alimentan a la LSTM.  El
+    baseline HAR-RV sigue usando las features crudas.
 
     Parameters
     ----------
@@ -381,11 +395,24 @@ def prepare_data(config: dict[str, Any] | None = None) -> dict[str, Any]:
     X_scaler = scaled["X_scaler"]
     y_scaler = scaled["y_scaler"]
 
+    # --- PCA sobre las features estandarizadas (ajuste solo en train) ---
+    pcs = pca_splits(
+        X_tr_s, X_vl_s, X_te_s, n_components=cfg["pca_components"], seed=SEED
+    )
+    X_tr_pca, X_vl_pca, X_te_pca = pcs["X_train"], pcs["X_val"], pcs["X_test"]
+    pca = pcs["pca"]
+    evr = pcs["explained_variance_ratio"]
+    print(
+        f"[PCA] {len(fcols)} features → {pca.n_components_} componentes "
+        f"(varianza explicada en train: {evr.sum():.1%})"
+    )
+    print("  Por componente: " + ", ".join(f"{v:.1%}" for v in evr))
+
     # --- Secuencias para la LSTM ---
     LB = cfg["lookback"]
-    Xtr_seq, ytr_seq = make_sequences(X_tr_s, y_tr_s, LB)
-    Xvl_seq, yvl_seq = make_sequences(X_vl_s, y_vl_s, LB)
-    Xte_seq, yte_seq = make_sequences(X_te_s, y_te_s, LB)
+    Xtr_seq, ytr_seq = make_sequences(X_tr_pca, y_tr_s, LB)
+    Xvl_seq, yvl_seq = make_sequences(X_vl_pca, y_vl_s, LB)
+    Xte_seq, yte_seq = make_sequences(X_te_pca, y_te_s, LB)
 
     print(
         f"[SECUENCIAS] Train: {Xtr_seq.shape} | Val: {Xvl_seq.shape} | Test: {Xte_seq.shape}"
@@ -429,6 +456,10 @@ def prepare_data(config: dict[str, Any] | None = None) -> dict[str, Any]:
         "y_te_s": y_te_s,
         "X_scaler": X_scaler,
         "y_scaler": y_scaler,
+        "X_tr_pca": X_tr_pca,
+        "X_vl_pca": X_vl_pca,
+        "X_te_pca": X_te_pca,
+        "pca": pca,
         "Xtr_seq": Xtr_seq,
         "ytr_seq": ytr_seq,
         "Xvl_seq": Xvl_seq,
@@ -584,8 +615,11 @@ def train_and_infer(
         pickle.dump(prepared["X_scaler"], f)
     with open(cfg["target_scaler_path"], "wb") as f:
         pickle.dump(prepared["y_scaler"], f)
+    with open(cfg["pca_path"], "wb") as f:
+        pickle.dump(prepared["pca"], f)
     print(
-        f"  Escaladores guardados → {cfg['scaler_path']}, {cfg['target_scaler_path']}"
+        f"  Escaladores y PCA guardados → {cfg['scaler_path']}, "
+        f"{cfg['target_scaler_path']}, {cfg['pca_path']}"
     )
 
     return {"model": model, "history": history, "har": har}
