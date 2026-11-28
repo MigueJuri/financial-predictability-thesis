@@ -214,8 +214,8 @@ las mismas, con ventanas expresadas en sesiones.
 | Fuente | Yahoo (`yfinance`), 1995-… | Alpaca (SIP, 5 min), 2015-… |
 | Barra de la secuencia | 1 sesión | ``bar_minutes`` (divide 390, múltiplo de 5) |
 | Historia de la secuencia | 5 sesiones | ``lookback_days`` sesiones |
-| Target | RV forward a 5 sesiones | RV intradía de ``d+1 … d+H`` |
-| Orígenes de val/test | todas las sesiones | uno cada ``H`` sesiones (sin solapamiento) |
+| Target | RV forward a 5 sesiones | RV intradía de la sesión ``d+1`` (horizonte fijo de un día) |
+| Orígenes de val/test | todas las sesiones | cierre de cada sesión |
 | Suavizado | EWMA opcional | ninguno (todo crudo) |
 | Modelos | LSTM, HAR-RV | LSTM, HAR-RV, lineal con los mismos predictores |
 
@@ -229,14 +229,15 @@ SIP requiere suscripción; sin acceso la descarga falla.
 
 ### Optimización de hiperparámetros
 
-La etapa 0 (``HPO["run"] = True``) corre un estudio de Optuna **por
-horizonte** ``H`` (``HPO["horizons"]``) sobre el tamaño de barra, la
-historia de la secuencia, ``hidden``, ``dropout``, ``lr``, ``weight_decay``
-y ``batch_size``.  El objetivo es la mejor LINEX de validación; los trials
-malos se podan por época.  Los horizontes no se comparan por pérdida (con
-``H`` largo la RV es más suave y la pérdida baja sola), sino por *skill*
-frente al HAR-RV del mismo horizonte, ``1 - MSE/MSE_HAR``, en validación.
-El test no interviene.  Los estudios se guardan en SQLite y se reanudan.
+La etapa 0 (``HPO["run"] = True``) corre un estudio de Optuna sobre el
+tamaño de barra, la historia de la secuencia, ``hidden``, ``dropout``,
+``lr``, ``weight_decay`` y ``batch_size``.  El objetivo es la mejor LINEX de
+validación; los trials malos se podan por época.  El horizonte no se
+optimiza: es siempre de un día (``FORECAST_HORIZON = 1``), coherente con el
+backtest, que rebalancea a diario.  Para cada trial se registra también el
+*skill* frente al HAR-RV, ``1 - MSE/MSE_HAR``, de la LSTM y del modelo
+lineal.  El test no interviene.  El estudio se guarda en SQLite y se
+reanuda.
 
 ### Caché y artefactos
 
@@ -257,12 +258,12 @@ Detalles de la implementación:
   de la sesión (igual en todas sus barras) y ``rel_volume`` compara con la
   media del mismo slot intradía en 20 sesiones.
 * En train cada barra es un origen (``train_stride`` para submuestrear); el
-  target es la RV de las ``H · barras_por_sesión`` barras siguientes.  Las
+  target es la RV de las ``barras_por_sesión`` barras siguientes.  Las
   barras cuyo target cruza la frontera del split se purgan.
 * El modelo lineal recibe la misma secuencia aplanada que la LSTM; ridge
   con ``alpha`` elegido en validación (0 = MCO).
-* El backtest rebalancea cada ``H`` sesiones (``rebalance_every``) y el
-  test de Diebold-Mariano usa ``h = 1`` (errores no solapados).
+* El backtest rebalancea a diario y el test de Diebold-Mariano usa
+  ``h = 1`` (con horizonte de un día los errores no se solapan).
 * El caché se invalida cuando cambia cualquier clave del fingerprint; los
   parámetros del backtest no entran, así que cambiarlos no reentrena.
 

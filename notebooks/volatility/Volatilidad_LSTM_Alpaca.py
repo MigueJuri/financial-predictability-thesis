@@ -26,20 +26,20 @@
 #
 # * **Sesión regular**: solo barras de 09:30 a 16:00 (Alpaca trae también
 #   pre-market y post-market, que se descartan).
-# * **Target**: log de la volatilidad realizada anualizada de las sesiones
-#   ``d+1 … d+H`` (``H = forecast_horizon``), con la RV intradía de 5 minutos
-#   sin el salto overnight.  Es el mismo para cualquier tamaño de barra.
+# * **Target**: log de la volatilidad realizada anualizada de la sesión
+#   siguiente ``d+1`` (horizonte fijo de **un día**, coherente con el
+#   backtest, que rebalancea a diario), con la RV intradía de 5 minutos sin
+#   el salto overnight.  Es el mismo para cualquier tamaño de barra.
 # * **Orígenes**: en train cada barra es un origen (el target es la RV de las
-#   ``H · barras_por_sesión`` barras siguientes); en validación y test se
-#   pronostica al **cierre de una de cada H sesiones**, sin solapamiento, y la
-#   estrategia rebalancea cada H sesiones.
+#   ``barras_por_sesión`` barras siguientes); en validación y test se
+#   pronostica al **cierre de cada sesión**: con horizonte de un día las
+#   ventanas no se solapan.
 # * **Sin suavizado**: features, targets y pronósticos son crudos.
 # * **Modelo lineal**: una regresión (ridge, ``alpha`` elegido en validación)
 #   sobre exactamente la misma secuencia de entrada que la LSTM.
 # * **Optimización de hiperparámetros** (etapa 0, Optuna): explora el tamaño
-#   de barra, la historia de la secuencia, la arquitectura y el entrenamiento,
-#   con **un estudio por horizonte**.  Los horizontes se comparan por *skill*
-#   frente al HAR-RV del mismo horizonte, en validación.  El test no interviene.
+#   de barra, la historia de la secuencia, la arquitectura y el entrenamiento.
+#   El objetivo es la LINEX de validación; el test no interviene.
 #
 # La lógica reutilizable vive en `src/thesis/volatility_bars.py`,
 # `src/thesis/volatility_hpo.py`, `src/thesis/volatility_intraday.py`,
@@ -105,7 +105,6 @@ from thesis.volatility_hpo import (
     fit_har_on_experiment,
     fit_linear_on_experiment,
     run_lstm_hpo,
-    select_horizon,
     split_scores,
     summarize_hpo,
     train_lstm_on_experiment,
@@ -131,13 +130,11 @@ CONFIG: dict[str, Any] = {
     # de 5) y ``lookback_days`` sesiones de historia por secuencia.
     "bar_minutes": 390,
     "lookback_days": 5,
-    # Horizonte H (sesiones): target = RV de d+1 … d+H; en val/test se
-    # pronostica cada H sesiones.
-    "forecast_horizon": 5,
+    # Horizonte fijo de una sesión (target = RV de d+1), coherente con el
+    # backtest diario.  No se optimiza; ver :data:`FORECAST_HORIZON`.
+    "forecast_horizon": 1,
     # Uno de cada ``train_stride`` orígenes de train (1 = todas las barras).
     "train_stride": 1,
-    # Primera sesión de evaluación dentro de val/test (fase de los bloques).
-    "eval_offset": 0,
     "linex_b": 0.8,
     "features": [
         "rv_daily",
@@ -189,9 +186,7 @@ CONFIG: dict[str, Any] = {
 #: carga los estudios ya guardados (si existen).
 HPO: dict[str, Any] = {
     "run": False,
-    # Un estudio de Optuna por horizonte (sesiones).
-    "horizons": [1, 2, 5, 10, 22],
-    # Trials totales por estudio (los ya terminados no se repiten).
+    # Trials totales del estudio (los ya terminados no se repiten).
     "n_trials": 40,
     "space": copy.deepcopy(DEFAULT_SPACE),
     # Tope de barras por secuencia (lookback_days · barras por sesión).
@@ -199,11 +194,11 @@ HPO: dict[str, Any] = {
     # Entrenamiento más corto durante la búsqueda; el modelo final usa los
     # mismos valores para reproducir el trial elegido.
     "overrides": {"min_epochs": 10, "max_epochs": 150, "patience": 10},
-    # Métrica de validación para elegir el horizonte (``skill_lstm``,
-    # ``r2_lstm``, ``sharpe_lstm``…) o un horizonte fijo en ``horizon``.
-    "select_by": "skill_lstm",
-    "horizon": None,
 }
+
+#: Horizonte de pronóstico en sesiones.  Fijo en 1: el backtest rebalancea
+#: a diario, así que cada pronóstico cubre exactamente el día que se opera.
+FORECAST_HORIZON: int = 1
 
 #: Claves que definen los datos (caché de descargas y fingerprint de HPO).
 _DATA_KEYS: tuple[str, ...] = (
@@ -225,7 +220,6 @@ _FINGERPRINT_KEYS: tuple[str, ...] = (
     "lookback_days",
     "forecast_horizon",
     "train_stride",
-    "eval_offset",
     "linex_b",
     "features",
     "pca_components",
@@ -270,16 +264,16 @@ def config_fingerprint(cfg: dict[str, Any]) -> str:
 
 
 def hpo_fingerprint(cfg: dict[str, Any], hpo: dict[str, Any]) -> str:
-    """Fingerprint de los estudios de Optuna.
+    """Fingerprint del estudio de Optuna.
 
     Depende de los datos, de las claves fijas del experimento y del espacio
-    de búsqueda, pero **no** de los horizontes ni del número de trials: así
-    se pueden añadir horizontes o trials y reanudar.
+    de búsqueda, pero **no** del número de trials: así se pueden añadir
+    trials y reanudar.
     """
     fixed = {
         k: cfg.get(k)
         for k in _FINGERPRINT_KEYS
-        if k not in hpo["space"] and k not in hpo["overrides"] and k != "forecast_horizon"
+        if k not in hpo["space"] and k not in hpo["overrides"]
     }
     return _hash(
         {
@@ -296,9 +290,19 @@ def _merge_config(config: dict[str, Any] | None = None) -> dict[str, Any]:
 
     Calcula el fingerprint y deriva ``cache_dir``.  Las rutas de salida
     relativas se reubican dentro de ``cache_dir``; las absolutas se respetan.
+
+    Raises
+    ------
+    ValueError
+        Si ``forecast_horizon`` no es :data:`FORECAST_HORIZON` (un día).
     """
     cfg = {**CONFIG, **(config or {})}
     cfg.setdefault("seed", SEED)
+    if cfg["forecast_horizon"] != FORECAST_HORIZON:
+        raise ValueError(
+            f"forecast_horizon debe ser {FORECAST_HORIZON} (coherente con el "
+            f"backtest diario), no {cfg['forecast_horizon']!r}."
+        )
     cache_dir = ALPACA_DIR / config_fingerprint(cfg)
     cfg["cache_dir"] = str(cache_dir)
     for key in _OUTPUT_PATH_KEYS:
@@ -361,7 +365,6 @@ def _empty_hpo(studies: dict[int, Any] | None = None) -> dict[str, Any]:
         "studies": studies,
         "summary": pd.DataFrame(),
         "trials": trials_dataframe(studies),
-        "horizon": None,
         "best": {},
     }
 
@@ -370,18 +373,17 @@ def run_hpo(
     config: dict[str, Any] | None = None,
     hpo: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Etapa 0: optimización de hiperparámetros (un estudio por horizonte).
+    """Etapa 0: optimización de hiperparámetros (horizonte de un día).
 
-    Con ``hpo["run"] = True`` corre (o reanuda) los estudios de
-    :func:`thesis.volatility_hpo.run_lstm_hpo`; con ``False`` solo carga los
-    que ya existen en disco.  Todo se decide en **validación**.
+    Con ``hpo["run"] = True`` corre (o reanuda) el estudio de
+    :func:`thesis.volatility_hpo.run_lstm_hpo`; con ``False`` solo lo carga
+    si ya existe en disco.  Todo se decide en **validación**.
 
     Returns
     -------
     dict[str, Any]
-        ``studies`` (por horizonte), ``summary`` (mejor trial por horizonte),
-        ``trials`` (todos), ``horizon`` elegido y ``best`` (parámetros para
-        :data:`CONFIG`); vacíos si no hay estudios.
+        ``studies``, ``summary`` (mejor trial), ``trials`` (todos) y ``best``
+        (parámetros para :data:`CONFIG`); vacíos si no hay estudio.
     """
     import optuna
 
@@ -394,7 +396,7 @@ def run_hpo(
         studies = run_lstm_hpo(
             load_factory(cfg),
             cfg,
-            horizons=hpo["horizons"],
+            horizons=[FORECAST_HORIZON],
             n_trials=hpo["n_trials"],
             storage_dir=storage_dir,
             space=hpo["space"],
@@ -406,14 +408,15 @@ def run_hpo(
     elif db.exists():
         storage = f"sqlite:///{db}"
         names = set(optuna.study.get_all_study_names(storage))
-        studies = {
-            H: optuna.load_study(study_name=f"lstm_vol_H{H}", storage=storage)
-            for H in hpo["horizons"]
-            if f"lstm_vol_H{H}" in names
-        }
-        print(f"[HPO] Estudios cargados de {db}: H = {sorted(studies)}")
+        name = f"lstm_vol_H{FORECAST_HORIZON}"
+        studies = (
+            {FORECAST_HORIZON: optuna.load_study(study_name=name, storage=storage)}
+            if name in names
+            else {}
+        )
+        print(f"[HPO] Estudio {'cargado' if studies else 'no encontrado'} en {db}.")
     else:
-        print(f"[HPO] No hay estudios en {storage_dir}; se usa CONFIG tal cual.")
+        print(f"[HPO] No hay estudio en {storage_dir}; se usa CONFIG tal cual.")
         return _empty_hpo()
 
     summary = summarize_hpo(studies)
@@ -421,34 +424,25 @@ def run_hpo(
         print("[HPO] Ningún trial completo todavía; se usa CONFIG tal cual.")
         return _empty_hpo(studies)
 
-    H = hpo["horizon"] or select_horizon(summary, by=hpo["select_by"])
-    best = {**hpo["overrides"], **best_params(studies, H)}
+    best = {**hpo["overrides"], **best_params(studies, FORECAST_HORIZON)}
     best.pop("linear_alpha", None)  # se vuelve a elegir en validación
 
     cols = [
-        "horizon", "n_complete", "val_linex", "bar_minutes", "lookback_days",
+        "n_complete", "val_linex", "bar_minutes", "lookback_days",
         "hidden", "dropout", "lr", "batch_size", "skill_lstm", "skill_lineal",
         "r2_lstm", "r2_lineal", "r2_harrv", "sharpe_lstm", "sharpe_base", "n",
     ]
-    print("\n[HPO] Mejor trial por horizonte (métricas de validación):")
+    print("\n[HPO] Mejor trial (métricas de validación):")
     print(
         summary[[c for c in cols if c in summary]].to_string(
             index=False, float_format=lambda x: f"{x:.4g}"
         )
     )
-    if (summary["n"] < 50).any():
-        print(
-            "  AVISO: con H grande la validación tiene pocos puntos no solapados; "
-            "el objetivo es ruidoso."
-        )
-    criterion = f"H fijo = {hpo['horizon']}" if hpo["horizon"] else hpo["select_by"]
-    print(f"\n[HPO] Horizonte elegido: H = {H} (criterio: {criterion})")
-    print(f"  Parámetros: {best}")
+    print(f"\n[HPO] Parámetros elegidos: {best}")
     return {
         "studies": studies,
         "summary": summary,
         "trials": trials_dataframe(studies),
-        "horizon": H,
         "best": best,
     }
 
@@ -460,8 +454,8 @@ def prepare_data(config: dict[str, Any] | None = None) -> dict[str, Any]:
     Remuestrea las barras base a ``bar_minutes``, calcula las features por
     barra, divide por sesión en train/val/test, purga las barras cuyo target
     cruza la frontera, ajusta escalador y PCA **solo con train** y define
-    los orígenes de pronóstico (todas las barras en train; una de cada H
-    sesiones en val/test).
+    los orígenes de pronóstico (todas las barras en train; el cierre de cada
+    sesión en val/test).
 
     Unidades
     --------
@@ -507,10 +501,6 @@ def prepare_data(config: dict[str, Any] | None = None) -> dict[str, Any]:
             f"[{split.upper():5s}] {len(exp['origins'][split]):6d} orígenes | "
             f"{pd.Timestamp(d[0]).date()} → {pd.Timestamp(d[-1]).date()}"
         )
-    print(
-        f"  Val/test: un pronóstico cada H = {exp['horizon']} sesiones "
-        "(sin solapamiento)."
-    )
     return exp
 
 
@@ -528,7 +518,7 @@ def train_and_infer(
     --------
     ``y_*_log``: log de la volatilidad anualizada.  ``sigma_bar``: mediana
     del train en volatilidad anualizada.  ``bt_ret``: retornos logarítmicos
-    diarios de las sesiones ``d+1 … d+H`` de cada origen de test.
+    diarios de la sesión ``d+1`` de cada origen de test.
 
     Returns
     -------
@@ -611,7 +601,7 @@ def load_predictions(config: dict[str, Any] | None = None) -> dict[str, Any]:
     """Etapa 3: lee la inferencia y pasa a volatilidad anualizada (cruda).
 
     No hay suavizado: ``y_true`` es el target y ``y_lstm``, ``y_lin`` y
-    ``y_har`` son los pronósticos tal cual, uno por bloque de H sesiones.
+    ``y_har`` son los pronósticos tal cual, uno por sesión.
 
     Returns
     -------
@@ -649,8 +639,8 @@ def compute_metrics(
 ) -> dict[str, Any]:
     """Etapa 4: métricas de test de LSTM, HAR-RV y Lineal (crudas).
 
-    Los errores no se solapan (un pronóstico cada H sesiones), así que el
-    test de Diebold-Mariano usa ``h = 1``.
+    Con horizonte de un día los errores no se solapan, así que el test de
+    Diebold-Mariano usa ``h = 1``.
 
     Unidades
     --------
@@ -671,10 +661,7 @@ def compute_metrics(
         "Lineal": preds["y_lin"],
     }
 
-    print(
-        f"\n[EVALUACIÓN] Test: {len(y_true)} pronósticos no solapados "
-        f"(H = {preds['horizon']})."
-    )
+    print(f"\n[EVALUACIÓN] Test: {len(y_true)} pronósticos diarios.")
     m = {name: evaluate_forecasts(y_true, p, label=name) for name, p in models.items()}
     for name, p in models.items():
         m[name]["Sesgo"] = float(np.mean(p - y_true))
@@ -720,7 +707,7 @@ def compute_metrics(
 def _backtest(
     preds: dict[str, Any], sigma_hat: np.ndarray, cfg: dict[str, Any]
 ) -> dict[str, Any]:
-    """Vol-timing en test con rebalanceo cada H sesiones."""
+    """Vol-timing en test con rebalanceo diario."""
     return run_vol_timing_backtest(
         preds["bt_ret"],
         sigma_hat,
@@ -729,7 +716,6 @@ def _backtest(
         mom_window=cfg["mom_window"],
         ret_warmup=preds["bt_ret_warmup"],
         rf_annual=cfg["rf_annual"],
-        rebalance_every=preds["horizon"],
     )
 
 
@@ -739,9 +725,9 @@ def run_backtest_and_strategies(
 ) -> dict[str, Any]:
     """Etapa 5: backtest de vol-timing con la LSTM (test).
 
-    Al cierre de cada origen ``d`` se fija la posición de las sesiones
-    ``d+1 … d+H``: signo del momentum ``M_t(252)`` (con retornos hasta ``d``)
-    escalado por ``σ̄ / σ̂``.  Re-ejecutable sin reentrenar (p. ej. al
+    Al cierre de cada sesión ``d`` se fija la posición de ``d+1``: signo del
+    momentum ``M_t(252)`` (con retornos hasta ``d``) escalado por
+    ``σ̄ / σ̂``.  Re-ejecutable sin reentrenar (p. ej. al
     cambiar ``cost_bps``).
 
     Returns
@@ -753,10 +739,7 @@ def run_backtest_and_strategies(
     cfg = _merge_config(config)
     preds = preds if preds is not None else load_predictions(cfg)
 
-    print(
-        f"\n[BACKTEST] Vol-timing en test, rebalanceo cada {preds['horizon']} "
-        "sesiones..."
-    )
+    print("\n[BACKTEST] Vol-timing en test, rebalanceo diario...")
     bt = _backtest(preds, preds["y_lstm"], cfg)
     asset_stats = summarize_returns(np.expm1(preds["bt_ret"]), rf_annual=cfg["rf_annual"])
 
@@ -808,9 +791,9 @@ def run_controls(
     """Etapa 5b: la misma regla de posicionamiento con distintos ``σ̂``.
 
     LSTM, HAR-RV, la regresión lineal (mismos predictores y rezagos que la
-    LSTM) y la persistencia (volatilidad realizada de las últimas H
-    sesiones), con la misma ``σ̄``, la misma señal de momentum y el mismo
-    rebalanceo cada H sesiones.  ``Base`` (``f = 1``) es el caso sin
+    LSTM) y la persistencia (volatilidad realizada de la sesión ``d``), con
+    la misma ``σ̄``, la misma señal de momentum y el mismo rebalanceo
+    diario.  ``Base`` (``f = 1``) es el caso sin
     pronóstico.
 
     Returns
@@ -953,15 +936,14 @@ if __name__ == "__main__":
         "backtest": FIG_DIR / "lstm_vol_alpaca_backtest.pdf",
         "ranks": FIG_DIR / "lstm_vol_alpaca_ranks.pdf",
         "april2025": FIG_DIR / "lstm_vol_alpaca_april2025.pdf",
-        "hpo_horizon": FIG_DIR / "lstm_vol_alpaca_hpo_horizon.pdf",
         "hpo_bars": FIG_DIR / "lstm_vol_alpaca_hpo_bars.pdf",
     }
 
 # %%
 # ### Datos comunes
 #
-# Un punto por origen de test (cada H sesiones); el pronóstico de ``d`` cubre
-# ``d+1 … d+H``, por eso las series se dibujan como escalones.
+# Un punto por sesión de test: el pronóstico hecho al cierre de ``d`` para
+# la volatilidad de ``d+1``.
 
 if __name__ == "__main__":
     y_true = preds["y_true"]
@@ -970,8 +952,6 @@ if __name__ == "__main__":
     y_lin = preds["y_lin"]
     dates = pd.DatetimeIndex(preds["dates"])
     bt_dates = pd.DatetimeIndex(preds["bt_dates"])
-    H = preds["horizon"]
-    STEP = {"drawstyle": "steps-post"} if H > 1 else {}
 
 # %%
 # ### 1. Pérdida de entrenamiento
@@ -1025,15 +1005,12 @@ if __name__ == "__main__":
         alpha=0.3,
         zorder=1,
         label="Real",
-        step="post" if H > 1 else None,
     )
-    ax.plot(dates, y_lstm, color=pal.BLUE, lw=0.9, zorder=3, label="LSTM", **STEP)
-    ax.plot(dates, y_har, color=pal.ROSE, lw=0.9, zorder=2, label="HAR-RV", **STEP)
-    ax.plot(
-        dates, y_lin, color=pal.GREEN, lw=0.9, ls="--", zorder=2, label="Lineal", **STEP
-    )
+    ax.plot(dates, y_lstm, color=pal.BLUE, lw=0.9, zorder=3, label="LSTM")
+    ax.plot(dates, y_har, color=pal.ROSE, lw=0.9, zorder=2, label="HAR-RV")
+    ax.plot(dates, y_lin, color=pal.GREEN, lw=0.9, ls="--", zorder=2, label="Lineal")
     ax.set_xlabel("Fecha")
-    ax.set_ylabel(rf"$\sigma^{{({H})}}$ anual")
+    ax.set_ylabel(r"$\sigma_{t+1}$ anual")
     ax.set_ylim(bottom=0)
     ax.legend(frameon=False)
     fig.savefig(PLOT_PATHS["timeseries"])
@@ -1041,8 +1018,6 @@ if __name__ == "__main__":
 
 # %%
 # ### 4. Adaptabilidad post-shock
-#
-# Con H > 1 el eje cuenta pronósticos (bloques de H sesiones), no días.
 
 if __name__ == "__main__":
     k_max = 11
@@ -1051,7 +1026,7 @@ if __name__ == "__main__":
         for name, p in (("LSTM", y_lstm), ("HAR-RV", y_har), ("Lineal", y_lin))
     }
     if all(np.allclose(c[0], 0.0) for c in curves.values()):
-        print("[ADAPTABILIDAD] No hay shocks suficientes en el test para este H; se omite.")
+        print("[ADAPTABILIDAD] No hay shocks en el test; se omite la figura.")
     else:
         k = np.arange(1, k_max + 1)
         fig, ax = plt.subplots(figsize=(W, 0.55 * W))
@@ -1062,9 +1037,9 @@ if __name__ == "__main__":
         }
         for name, (mae, hl) in curves.items():
             color, marker, ls = styles[name]
-            label = rf"{name} ($t_{{1/2}} = {hl:.1f}$)" if not np.isnan(hl) else name
+            label = rf"{name} ($t_{{1/2}} = {hl:.1f}$ d)" if not np.isnan(hl) else name
             ax.plot(k, mae, color=color, marker=marker, ms=4, lw=1.2, ls=ls, label=label)
-        ax.set_xlabel(rf"Pronósticos post-shock $k$ (bloques de {H} sesiones)")
+        ax.set_xlabel(r"Días hábiles post-shock ($k$)")
         ax.set_ylabel("Error medio absoluto (MAE)")
         ax.set_xticks(k[::2])
         ax.legend()
@@ -1157,14 +1132,13 @@ if __name__ == "__main__":
             color=pal.INK,
             lw=1.2,
             label="Realizada (forward)",
-            **STEP,
         )
-        ax.plot(dates[mask], y_lstm[mask], color=pal.BLUE, lw=1.0, label="LSTM", **STEP)
+        ax.plot(dates[mask], y_lstm[mask], color=pal.BLUE, lw=1.0, label="LSTM")
         ax.plot(
-            dates[mask], y_har[mask], color=pal.ROSE, lw=1.0, ls="--", label="HAR-RV", **STEP
+            dates[mask], y_har[mask], color=pal.ROSE, lw=1.0, ls="--", label="HAR-RV"
         )
         ax.plot(
-            dates[mask], y_lin[mask], color=pal.GREEN, lw=1.0, ls=":", label="Lineal", **STEP
+            dates[mask], y_lin[mask], color=pal.GREEN, lw=1.0, ls=":", label="Lineal"
         )
         for fecha, texto in eventos:
             ax.axvline(fecha, color=pal.PURPLE, ls="--", lw=1.0, alpha=0.9)
@@ -1188,70 +1162,37 @@ if __name__ == "__main__":
         plt.show()
 
 # %%
-# ### 8. HPO: ¿qué horizonte conviene predecir?
+# ### 8. HPO: tamaño de barra
 #
-# *Skill* de validación frente al HAR-RV del mismo horizonte,
-# ``1 - MSE / MSE_HAR`` en log-volatilidad, del mejor trial de cada H
-# (0 = igual que el HAR-RV).
+# Para cada tamaño de barra, *skill* de validación frente al HAR-RV
+# (``1 - MSE / MSE_HAR`` en log-volatilidad; 0 = igual que el HAR-RV) del
+# trial con menor LINEX, para la LSTM y para el modelo lineal con la misma
+# entrada.
 
 if __name__ == "__main__":
-    summary_hpo = hpo_result["summary"]
-    if summary_hpo.empty:
-        print("[HPO] Sin estudios: no hay figuras de la optimización.")
+    trials = hpo_result["trials"]
+    if trials.empty or "user_attrs_skill_lstm" not in trials:
+        print("[HPO] Sin trials completos: no hay figura de la optimización.")
     else:
-        x = np.arange(len(summary_hpo))
+        done = trials[trials["state"] == "COMPLETE"]
+        best_tr = done.loc[done.groupby("params_bar_minutes")["value"].idxmin()]
+        best_tr = best_tr.sort_values("params_bar_minutes")
+        x = np.arange(len(best_tr))
         fig, ax = plt.subplots(figsize=(W, 0.6 * W))
         ax.axhline(0.0, color=pal.GRID, lw=0.8)
-        ax.plot(x, summary_hpo["skill_lstm"], color=pal.BLUE, marker="o", label="LSTM")
+        ax.plot(x, best_tr["user_attrs_skill_lstm"], color=pal.BLUE, marker="o", label="LSTM")
         ax.plot(
             x,
-            summary_hpo["skill_lineal"],
+            best_tr["user_attrs_skill_lineal"],
             color=pal.ROSE,
             marker="s",
             ls="--",
             label="Lineal",
         )
-        ax.set_xticks(x, [str(h) for h in summary_hpo["horizon"]])
-        ax.set_xlabel(r"Horizonte $H$ (sesiones)")
+        ax.set_xticks(x, [str(int(b)) for b in best_tr["params_bar_minutes"]])
+        ax.set_xlabel("Barra (minutos)")
         ax.set_ylabel(r"\textit{Skill} vs HAR-RV (validación)")
         ax.legend()
-        fig.savefig(PLOT_PATHS["hpo_horizon"])
-        plt.show()
-
-# %%
-# ### 9. HPO: tamaño de barra
-#
-# Para cada horizonte y tamaño de barra, *skill* de validación del trial con
-# menor LINEX (el objetivo de la búsqueda).  El *skill* sí es comparable
-# entre horizontes; la LINEX no.
-
-if __name__ == "__main__":
-    trials = hpo_result["trials"]
-    if trials.empty or "user_attrs_skill_lstm" not in trials:
-        print("[HPO] Sin trials completos: no hay figura por tamaño de barra.")
-    else:
-        done = trials[trials["state"] == "COMPLETE"]
-        best_tr = done.loc[
-            done.groupby(["horizon", "params_bar_minutes"])["value"].idxmin()
-        ]
-        bars = sorted(best_tr["params_bar_minutes"].unique())
-        pos = {b: i for i, b in enumerate(bars)}
-        horizons = sorted(best_tr["horizon"].unique())
-        fig, ax = plt.subplots(figsize=(W, 0.6 * W))
-        ax.axhline(0.0, color=pal.GRID, lw=0.8)
-        for color, h in zip(pal.categorical(len(horizons)), horizons, strict=True):
-            g = best_tr[best_tr["horizon"] == h].sort_values("params_bar_minutes")
-            ax.plot(
-                [pos[b] for b in g["params_bar_minutes"]],
-                g["user_attrs_skill_lstm"],
-                color=color,
-                marker="o",
-                label=rf"$H = {h}$",
-            )
-        ax.set_xticks(range(len(bars)), [str(int(b)) for b in bars])
-        ax.set_xlabel("Barra (minutos)")
-        ax.set_ylabel(r"\textit{Skill} LSTM vs HAR-RV (validación)")
-        ax.legend(ncol=min(3, len(horizons)))
         fig.savefig(PLOT_PATHS["hpo_bars"])
         plt.show()
 
