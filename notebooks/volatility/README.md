@@ -16,12 +16,14 @@ modelo HAR-RV canónico?**
 notebooks/volatility/
 ├── README.md                       ← este archivo
 ├── Volatilidad_LSTM.py             ← cuaderno Jupytext del experimento
-├── Volatilidad_LSTM_Alpaca.py      ← variante intradía (barras de 15 min)
+├── Volatilidad_LSTM_Alpaca.py      ← variante intradía (barras configurables + HPO)
 └── Volatilidad_LSTM_Descripcion.py ← figuras descriptivas del problema
 
 src/thesis/
 ├── volatility.py          ← features, target, splits y secuencias
-├── volatility_intraday.py ← descarga Alpaca y agregación a estimadores diarios
+├── volatility_intraday.py ← descarga Alpaca, sesión regular y agregado diario
+├── volatility_bars.py     ← barras de N minutos, features por barra y orígenes
+├── volatility_hpo.py      ← optimización de hiperparámetros (Optuna)
 ├── volatility_models.py   ← HAR-RV, LSTM, pérdida LINEX y entrenamiento
 └── volatility_evaluation.py ← métricas y backtest (sin figuras)
 ```
@@ -201,19 +203,21 @@ Las figuras las guarda la sección de gráficos del cuaderno:
 
 ## Variante intradía (Alpaca)
 
-``Volatilidad_LSTM_Alpaca.py`` replica el pipeline diario usando barras
-intradía de **Alpaca** (feed **SIP**) desde 2015, pero reduce las barras a
-**estimadores diarios** antes de alimentar la LSTM.  La estructura final es
-idéntica a la versión diaria: secuencias de ``lookback=5`` días, 13
-features y target de volatilidad realizada forward a 5 días.
+``Volatilidad_LSTM_Alpaca.py`` usa barras de **5 minutos** de **Alpaca**
+(feed **SIP**, sesión regular 09:30–16:00) y las agrega a barras de
+``bar_minutes`` minutos para alimentar la LSTM: desde 15 minutos hasta una
+sesión completa (390, equivalente al pipeline diario).  Las 13 features son
+las mismas, con ventanas expresadas en sesiones.
 
 | Ajuste | Diario | Intradía (Alpaca) |
 | ------ | ------ | ----------------- |
-| Fuente | Yahoo (`yfinance`), 1995-… | Alpaca (SIP), 2015-… |
-| Frecuencia base | 1 sesión | 15 minutos (configurable) |
-| Lookback / horizonte | 5 sesiones | 5 días |
-| Anualización | 252 | 252 |
-| Momentum del backtest | 63 sesiones | 63 sesiones |
+| Fuente | Yahoo (`yfinance`), 1995-… | Alpaca (SIP, 5 min), 2015-… |
+| Barra de la secuencia | 1 sesión | ``bar_minutes`` (divide 390, múltiplo de 5) |
+| Historia de la secuencia | 5 sesiones | ``lookback_days`` sesiones |
+| Target | RV forward a 5 sesiones | RV intradía de ``d+1 … d+H`` |
+| Orígenes de val/test | todas las sesiones | uno cada ``H`` sesiones (sin solapamiento) |
+| Suavizado | EWMA opcional | ninguno (todo crudo) |
+| Modelos | LSTM, HAR-RV | LSTM, HAR-RV, lineal con los mismos predictores |
 
 ```bash
 # Requiere credenciales en el entorno (el .env está ignorado por Git)
@@ -223,42 +227,44 @@ uv run --env-file .env python notebooks/volatility/Volatilidad_LSTM_Alpaca.py
 Variables de entorno: ``ALPACA_API_KEY`` y ``ALPACA_SECRET_KEY``.  El feed
 SIP requiere suscripción; sin acceso la descarga falla.
 
-Los artefactos se almacenan bajo ``data/volatility_alpaca/<fingerprint>/``,
-de modo que dos ejecuciones con la misma configuración no re-descargan ni
-re-entrenan.  Los nombres llevan prefijo propio para no pisar los del
-cuaderno diario:
+### Optimización de hiperparámetros
 
-| Archivo | Contenido |
-| ------- | --------- |
-| ``lstm_vol_alpaca_config.json`` | Hiperparámetros del experimento. |
-| ``lstm_vol_alpaca_model.pt`` | Pesos del mejor modelo LSTM. |
-| ``lstm_vol_alpaca_scaler.pkl`` | Escalador de features. |
-| ``lstm_vol_alpaca_target_scaler.pkl`` | Escalador del target. |
-| ``lstm_vol_alpaca_inference.pkl`` | Predicciones crudas (log, sin suavizar). |
-| ``metrics_alpaca.csv`` | Métricas de LSTM y HAR-RV. |
-| ``dataset.csv`` | Dataset diario (features + target). |
-| ``raw_daily.csv`` | OHLCV diario y ``rv_intraday``. |
-| ``lstm_vol_alpaca_*.png`` | Figuras (pérdida, predicho vs real, series, adaptabilidad, backtest, rangos, abril 2025). |
+La etapa 0 (``HPO["run"] = True``) corre un estudio de Optuna **por
+horizonte** ``H`` (``HPO["horizons"]``) sobre el tamaño de barra, la
+historia de la secuencia, ``hidden``, ``dropout``, ``lr``, ``weight_decay``
+y ``batch_size``.  El objetivo es la mejor LINEX de validación; los trials
+malos se podan por época.  Los horizontes no se comparan por pérdida (con
+``H`` largo la RV es más suave y la pérdida baja sola), sino por *skill*
+frente al HAR-RV del mismo horizonte, ``1 - MSE/MSE_HAR``, en validación.
+El test no interviene.  Los estudios se guardan en SQLite y se reanudan.
+
+### Caché y artefactos
+
+| Ruta | Contenido |
+| ---- | --------- |
+| ``data/volatility_alpaca/raw/`` | Barras base descargadas (CSV). |
+| ``data/volatility_alpaca/<fingerprint>/`` | Config, modelo, inferencia y métricas de una configuración. |
+| ``data/volatility_alpaca/hpo/<fingerprint>/`` | ``hpo.db`` (Optuna) y ``hpo_trials.csv``. |
+| ``figures/Volatilidad_LSTM_Alpaca/*.pdf`` | Figuras, con estilo de la tesis. |
 
 Detalles de la implementación:
 
-* ``timeframe`` es configurable (``'15Min'`` por defecto); cambiarlo solo
-  cambia la agregación intradía, no la estructura diaria del modelo.
 * El timestamp de Alpaca marca el **inicio** de la barra; el índice se
   convierte a hora local del mercado (``America/New_York``) sin zona
-  horaria, para que las fronteras de los splits se interpreten en hora de
-  mercado.
-* ``rv_intraday`` es la suma de ``r²`` de las barras de la sesión,
-  excluyendo el salto overnight de la primera barra.  ``rv_daily``,
-  ``rv_weekly`` y ``rv_monthly`` se calculan a partir de ``rv_intraday``;
-  ``gap`` y ``skew_5`` siguen usando retornos diarios cierre-a-cierre.
-* El HAR-RV se ajusta con ``maxlags`` por defecto, igual que en el cuaderno
-  diario.
-* La función ``run_vol_timing_backtest`` usa los defaults diarios
-  (``periods_per_year=252``, ``bars_per_day=1``).
-* El caché se invalida automáticamente cuando cambia cualquier hiperparámetro
-  o clave de datos incluida en el fingerprint; las rutas de salida explícitas
-  no entran en el fingerprint.
+  horaria.  Las barras de pre-market y post-market se descartan.
+* ``rv_bar`` / ``rv_intraday`` es la suma de ``r²`` de 5 minutos dentro de
+  la barra / sesión, sin el salto overnight.  ``gap`` es el gap de apertura
+  de la sesión (igual en todas sus barras) y ``rel_volume`` compara con la
+  media del mismo slot intradía en 20 sesiones.
+* En train cada barra es un origen (``train_stride`` para submuestrear); el
+  target es la RV de las ``H · barras_por_sesión`` barras siguientes.  Las
+  barras cuyo target cruza la frontera del split se purgan.
+* El modelo lineal recibe la misma secuencia aplanada que la LSTM; ridge
+  con ``alpha`` elegido en validación (0 = MCO).
+* El backtest rebalancea cada ``H`` sesiones (``rebalance_every``) y el
+  test de Diebold-Mariano usa ``h = 1`` (errores no solapados).
+* El caché se invalida cuando cambia cualquier clave del fingerprint; los
+  parámetros del backtest no entran, así que cambiarlos no reentrena.
 
 ---
 

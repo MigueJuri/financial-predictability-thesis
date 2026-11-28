@@ -13,47 +13,55 @@
 # ---
 
 # %%
-# # Predicción de Volatilidad con LSTM (Alpaca SIP, estimadores diarios)
+# # Predicción de Volatilidad con LSTM (Alpaca SIP, barras intradía)
 #
-# Variante del cuaderno `Volatilidad_LSTM.py` que descarga barras intradía de
-# **Alpaca** (feed SIP) y las reduce a **estimadores diarios** antes de
-# entrenar la LSTM.  La estructura final es idéntica a la versión diaria:
-# secuencias de ``lookback=5`` días, 13 features y target de volatilidad
-# realizada forward a 5 días.  Tras estandarizarlas, las features se
-# proyectan sobre sus componentes principales (PCA ajustado solo en train,
-# ``pca_components`` en :data:`CONFIG`); esas componentes alimentan a la LSTM.
+# Variante del cuaderno `Volatilidad_LSTM.py` que descarga barras de
+# **5 minutos** de **Alpaca** (feed SIP) y las agrega a barras de
+# ``bar_minutes`` minutos (de 15 min a una sesión completa, 390 min) para
+# alimentar a la LSTM.  Tras estandarizarlas, las 13 features se proyectan
+# sobre sus componentes principales (PCA ajustado solo en train,
+# ``pca_components`` en :data:`CONFIG`).
 #
-# Diferencias clave respecto al cuaderno diario:
+# Diseño del experimento:
 #
-# * **Frecuencia configurable**: ``timeframe`` (``'15Min'`` por defecto) solo
-#   cambia la agregación a diario; no hay ``bars_per_day`` en el notebook.
-# * **RV intradía**: ``rv_intraday`` suma los retornos al cuadrado de las
-#   barras de la sesión, excluyendo el salto overnight de la primera barra.
-# * **Caché**: los precios descargados, el dataset diario, los escaladores y
-#   las predicciones se persisten bajo ``data/volatility_alpaca/<fingerprint>``.
-#   Dos ejecuciones con la misma configuración no re-descargan ni re-entrenan.
+# * **Sesión regular**: solo barras de 09:30 a 16:00 (Alpaca trae también
+#   pre-market y post-market, que se descartan).
+# * **Target**: log de la volatilidad realizada anualizada de las sesiones
+#   ``d+1 … d+H`` (``H = forecast_horizon``), con la RV intradía de 5 minutos
+#   sin el salto overnight.  Es el mismo para cualquier tamaño de barra.
+# * **Orígenes**: en train cada barra es un origen (el target es la RV de las
+#   ``H · barras_por_sesión`` barras siguientes); en validación y test se
+#   pronostica al **cierre de una de cada H sesiones**, sin solapamiento, y la
+#   estrategia rebalancea cada H sesiones.
+# * **Sin suavizado**: features, targets y pronósticos son crudos.
+# * **Modelo lineal**: una regresión (ridge, ``alpha`` elegido en validación)
+#   sobre exactamente la misma secuencia de entrada que la LSTM.
+# * **Optimización de hiperparámetros** (etapa 0, Optuna): explora el tamaño
+#   de barra, la historia de la secuencia, la arquitectura y el entrenamiento,
+#   con **un estudio por horizonte**.  Los horizontes se comparan por *skill*
+#   frente al HAR-RV del mismo horizonte, en validación.  El test no interviene.
 #
-# La lógica reutilizable vive en `src/thesis/volatility_intraday.py`,
-# `src/thesis/volatility.py`, `src/thesis/volatility_models.py` y
-# `src/thesis/volatility_evaluation.py`.
+# La lógica reutilizable vive en `src/thesis/volatility_bars.py`,
+# `src/thesis/volatility_hpo.py`, `src/thesis/volatility_intraday.py`,
+# `src/thesis/volatility_models.py` y `src/thesis/volatility_evaluation.py`.
 #
-# El pipeline está partido en etapas re-ejecutables, cada una en su propia
-# celda: :func:`prepare_data` (datos) → :func:`train_and_infer` (entrenamiento
-# e inferencia) → :func:`smooth_predictions` (suavizado EWMA) →
-# :func:`compute_metrics` (métricas) → :func:`run_backtest_and_strategies`
-# (backtest).
+# Etapas: :func:`run_hpo` (opcional) → :func:`prepare_data` →
+# :func:`train_and_infer` → :func:`load_predictions` → :func:`compute_metrics`
+# → :func:`run_backtest_and_strategies` → :func:`run_controls`.
 #
 # **Credenciales**: define `ALPACA_API_KEY` y `ALPACA_SECRET_KEY` en el
 # entorno (p. ej. `uv run --env-file .env ...`); el archivo `.env` está
-# ignorado por Git.  El feed SIP requiere suscripción; sin acceso la
-# descarga falla.
+# ignorado por Git.  El feed SIP requiere suscripción.
 #
-# Los artefactos llevan el prefijo `lstm_vol_alpaca_` (y
-# `metrics_alpaca.csv`) para no pisar los del cuaderno diario.
+# **Caché**: las barras descargadas viven en ``data/volatility_alpaca/raw``;
+# los artefactos de cada configuración en
+# ``data/volatility_alpaca/<fingerprint>``; los estudios de Optuna en
+# ``data/volatility_alpaca/hpo/<fingerprint>`` (reanudables).
 
 # %%
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import pickle
@@ -68,8 +76,6 @@ import numpy as np
 import pandas as pd
 import torch
 from scipy import stats
-from sklearn.metrics import r2_score
-from torch.utils.data import DataLoader, TensorDataset
 
 warnings.filterwarnings("ignore")
 
@@ -80,16 +86,10 @@ _SRC = _ROOT / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from thesis.config import DATA_DIR, SEED
-from thesis.volatility import (
-    align_har_features_with_sequences,
-    count_extreme_moves,
-    make_sequences,
-    pca_splits,
-    purge_boundary_labels,
-    scale_splits,
-    temporal_split,
-)
+from thesis import palette as pal
+from thesis.config import DATA_DIR, RISK_FREE_RATE, SEED
+from thesis.volatility import count_extreme_moves
+from thesis.volatility_bars import BarExperimentFactory
 from thesis.volatility_evaluation import (
     calculate_adaptability,
     diebold_mariano_test,
@@ -97,35 +97,47 @@ from thesis.volatility_evaluation import (
     run_vol_timing_backtest,
     summarize_returns,
 )
-from thesis.volatility_intraday import (
-    aggregate_intraday_to_daily,
-    build_volatility_dataset_from_intraday,
-    download_ohlcv_alpaca,
+from thesis.volatility_hpo import (
+    DEFAULT_ALPHAS,
+    DEFAULT_SPACE,
+    best_params,
+    build_experiment,
+    fit_har_on_experiment,
+    fit_linear_on_experiment,
+    run_lstm_hpo,
+    select_horizon,
+    split_scores,
+    summarize_hpo,
+    train_lstm_on_experiment,
+    trials_dataframe,
 )
-from thesis.volatility_models import (
-    HARRVModel,
-    VolatilityLSTM,
-    set_volatility_seed,
-    train_lstm,
-)
+from thesis.volatility_intraday import download_ohlcv_alpaca
 
 # %%
 # ## Configuración del experimento
 CONFIG: dict[str, Any] = {
-    # Datos
+    # Datos: barras base de 5 minutos (de ellas salen todas las barras).
     "ticker": "SPY",
     "start_date": "2015-01-01",
     "end_date": None,
-    "timeframe": "1Min",
+    "timeframe": "5Min",
+    "base_minutes": 5,
     "feed": "sip",
     "adjustment": "all",
-    # Divisiones temporales
+    # Divisiones temporales (por sesión, inclusive)
     "train_end": "2020-12-31",
     "val_end": "2022-12-31",
-    # Secuencias y features
-    "lookback": 5,
-    "forecast_horizon": 1,
-    "smoothing_window": 5,
+    # Secuencias: barras de ``bar_minutes`` (debe dividir 390 y ser múltiplo
+    # de 5) y ``lookback_days`` sesiones de historia por secuencia.
+    "bar_minutes": 390,
+    "lookback_days": 5,
+    # Horizonte H (sesiones): target = RV de d+1 … d+H; en val/test se
+    # pronostica cada H sesiones.
+    "forecast_horizon": 5,
+    # Uno de cada ``train_stride`` orígenes de train (1 = todas las barras).
+    "train_stride": 1,
+    # Primera sesión de evaluación dentro de val/test (fase de los bloques).
+    "eval_offset": 0,
     "linex_b": 0.8,
     "features": [
         "rv_daily",
@@ -147,41 +159,73 @@ CONFIG: dict[str, Any] = {
     # componentes; None = todas las componentes (solo rotación).
     "pca_components": 0.95,
     # Arquitectura
-    "hidden": 12,
+    "hidden": 3,
     "dropout": 0.2,
     # Entrenamiento
     "batch_size": 16,
-    "lr": 5e-5,
-    "weight_decay": 1e-3,
+    "lr": 1e-4,
+    "weight_decay": 1e-4,
     "min_epochs": 50,
     "max_epochs": 1000,
     "patience": 15,
     "grad_clip": 1.0,
-    # Backtest
+    # Modelo lineal: grilla del ridge (0 = MCO se prueba siempre).
+    "linear_alphas": list(DEFAULT_ALPHAS),
+    # Backtest (post-proceso: no entra en el fingerprint)
     "cost_bps": 0.0,
+    # Ventana del momentum de la estrategia (sesiones): M_t(252), un año.
+    "mom_window": 252,
+    # Tasa libre de riesgo anual para los Sharpe (3 %, como en el Cap. Estrategias).
+    "rf_annual": RISK_FREE_RATE,
     # Salidas (se reubican a ``cache_dir`` salvo que se pasen rutas absolutas)
     "model_path": "lstm_vol_alpaca_model.pt",
-    "scaler_path": "lstm_vol_alpaca_scaler.pkl",
-    "target_scaler_path": "lstm_vol_alpaca_target_scaler.pkl",
-    "pca_path": "lstm_vol_alpaca_pca.pkl",
+    "inference_path": "lstm_vol_alpaca_inference.pkl",
     "metrics_path": "metrics_alpaca.csv",
     "config_path": "lstm_vol_alpaca_config.json",
     "seed": SEED,
 }
 
-#: Claves que definen el experimento y entran en el fingerprint del caché.
-_FINGERPRINT_KEYS: tuple[str, ...] = (
+#: Optimización de hiperparámetros (etapa 0).  Es cara: ``run=False`` solo
+#: carga los estudios ya guardados (si existen).
+HPO: dict[str, Any] = {
+    "run": False,
+    # Un estudio de Optuna por horizonte (sesiones).
+    "horizons": [1, 2, 5, 10, 22],
+    # Trials totales por estudio (los ya terminados no se repiten).
+    "n_trials": 40,
+    "space": copy.deepcopy(DEFAULT_SPACE),
+    # Tope de barras por secuencia (lookback_days · barras por sesión).
+    "max_seq_len": 260,
+    # Entrenamiento más corto durante la búsqueda; el modelo final usa los
+    # mismos valores para reproducir el trial elegido.
+    "overrides": {"min_epochs": 10, "max_epochs": 150, "patience": 10},
+    # Métrica de validación para elegir el horizonte (``skill_lstm``,
+    # ``r2_lstm``, ``sharpe_lstm``…) o un horizonte fijo en ``horizon``.
+    "select_by": "skill_lstm",
+    "horizon": None,
+}
+
+#: Claves que definen los datos (caché de descargas y fingerprint de HPO).
+_DATA_KEYS: tuple[str, ...] = (
     "ticker",
     "start_date",
     "end_date",
     "timeframe",
+    "base_minutes",
     "feed",
     "adjustment",
+)
+
+#: Claves que definen el experimento y entran en el fingerprint del caché.
+_FINGERPRINT_KEYS: tuple[str, ...] = (
+    *_DATA_KEYS,
     "train_end",
     "val_end",
-    "lookback",
+    "bar_minutes",
+    "lookback_days",
     "forecast_horizon",
-    "smoothing_window",
+    "train_stride",
+    "eval_offset",
     "linex_b",
     "features",
     "pca_components",
@@ -194,117 +238,245 @@ _FINGERPRINT_KEYS: tuple[str, ...] = (
     "max_epochs",
     "patience",
     "grad_clip",
-    "cost_bps",
+    "linear_alphas",
     "seed",
 )
 
 #: Rutas de salida que se reubican al directorio de caché por defecto.
 _OUTPUT_PATH_KEYS: tuple[str, ...] = (
     "model_path",
-    "scaler_path",
-    "target_scaler_path",
-    "pca_path",
+    "inference_path",
     "metrics_path",
     "config_path",
 )
 
+#: Directorio raíz de los cachés del cuaderno.
+ALPACA_DIR: Path = DATA_DIR / "volatility_alpaca"
+
 
 # %%
+def _hash(payload: dict[str, Any]) -> str:
+    text = json.dumps(payload, sort_keys=True, default=str)
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
 def config_fingerprint(cfg: dict[str, Any]) -> str:
     """Hash SHA-256 estable sobre las claves que definen el experimento.
 
-    Las rutas de salida quedan fuera del fingerprint para no invalidar el
-    caché cuando el usuario solo cambia dónde escribir los artefactos.
+    Las rutas de salida y los parámetros del backtest quedan fuera para no
+    invalidar el caché cuando solo cambian el destino o el post-proceso.
     """
-    payload = {k: cfg.get(k) for k in _FINGERPRINT_KEYS}
-    payload["features"] = list(payload.get("features") or [])
-    text = json.dumps(payload, sort_keys=True, default=str)
-    return hashlib.sha256(text.encode()).hexdigest()[:16]
+    return _hash({k: cfg.get(k) for k in _FINGERPRINT_KEYS})
+
+
+def hpo_fingerprint(cfg: dict[str, Any], hpo: dict[str, Any]) -> str:
+    """Fingerprint de los estudios de Optuna.
+
+    Depende de los datos, de las claves fijas del experimento y del espacio
+    de búsqueda, pero **no** de los horizontes ni del número de trials: así
+    se pueden añadir horizontes o trials y reanudar.
+    """
+    fixed = {
+        k: cfg.get(k)
+        for k in _FINGERPRINT_KEYS
+        if k not in hpo["space"] and k not in hpo["overrides"] and k != "forecast_horizon"
+    }
+    return _hash(
+        {
+            **fixed,
+            **hpo["overrides"],
+            "space": hpo["space"],
+            "max_seq_len": hpo["max_seq_len"],
+        }
+    )
 
 
 def _merge_config(config: dict[str, Any] | None = None) -> dict[str, Any]:
     """Combina :data:`CONFIG` con las sobreescrituras del usuario.
 
-    Calcula el fingerprint de la configuración y deriva ``cache_dir``.  Las
-    rutas de salida relativas se reubican dentro de ``cache_dir``; las rutas
-    absolutas se respetan como pasos explícitos del usuario.
-
-    ``inference_path`` se deriva de ``model_path`` cuando no se indica
-    explícitamente, de modo que el artefacto de inferencia viaje junto al
-    modelo entrenado.
+    Calcula el fingerprint y deriva ``cache_dir``.  Las rutas de salida
+    relativas se reubican dentro de ``cache_dir``; las absolutas se respetan.
     """
     cfg = {**CONFIG, **(config or {})}
     cfg.setdefault("seed", SEED)
-
-    fingerprint = config_fingerprint(cfg)
-    cache_dir = DATA_DIR / "volatility_alpaca" / fingerprint
+    cache_dir = ALPACA_DIR / config_fingerprint(cfg)
     cfg["cache_dir"] = str(cache_dir)
-
     for key in _OUTPUT_PATH_KEYS:
-        value = cfg.get(key)
-        if value is None:
-            value = f"lstm_vol_alpaca_{key.replace('_path', '')}.pkl" if key != "metrics_path" else "metrics_alpaca.csv"
-            if key == "config_path":
-                value = "lstm_vol_alpaca_config.json"
-            cfg[key] = str(cache_dir / value)
-        else:
-            p = Path(value)
-            if not p.is_absolute():
-                cfg[key] = str(cache_dir / p)
-
-    if "inference_path" not in (config or {}):
-        cfg["inference_path"] = str(
-            Path(cfg["model_path"]).with_name("lstm_vol_alpaca_inference.pkl")
-        )
-    else:
-        p = Path(cfg["inference_path"])
-        if not p.is_absolute():
-            cfg["inference_path"] = str(cache_dir / p)
-
+        p = Path(cfg[key])
+        cfg[key] = str(p if p.is_absolute() else cache_dir / p.name)
     return cfg
 
 
 # %%
-def prepare_data(config: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Etapa 1: descarga y preparación de los datos del experimento.
+#: Fábricas de experimentos ya construidas (una por juego de datos).
+_FACTORIES: dict[str, BarExperimentFactory] = {}
 
-    Descarga las barras de Alpaca (con caché de precios), construye el
-    dataset de volatilidad a partir de estimadores diarios, hace la división
-    temporal train/val/test, purga las filas cuyos labels cruzan la frontera
-    del split, escala los splits, proyecta las features estandarizadas sobre
-    sus componentes principales (escalador y PCA se ajustan **solo** con el
-    train), arma las secuencias para la LSTM y ajusta el baseline HAR-RV.  No
-    entrena la LSTM ni produce predicciones.
 
-    Unidades
-    --------
-    ``target_log_vol`` es el log de la volatilidad realizada *forward*
-    anualizada; los arrays ``X_*_s`` / ``y_*_s`` están estandarizados con la
-    media y la desviación estándar del **train**.  ``X_*_pca`` son las
-    proyecciones de ``X_*_s`` sobre las componentes principales del train
-    (adimensionales, no blanqueadas) y son las que alimentan a la LSTM.  El
-    baseline HAR-RV sigue usando las features crudas.
+def load_factory(config: dict[str, Any] | None = None) -> BarExperimentFactory:
+    """Descarga (o lee del caché) las barras base y arma la fábrica.
 
-    Parameters
-    ----------
-    config : dict[str, Any] | None
-        Sobrescribe claves de :data:`CONFIG`.  Si es ``None`` se usa la
-        configuración por defecto.
+    La fábrica filtra la sesión regular, agrega a diario y cachea en memoria
+    barras y features por tamaño de barra, de modo que las etapas y la HPO
+    no repiten ese trabajo.
+    """
+    cfg = _merge_config(config)
+    key = _hash({k: cfg.get(k) for k in _DATA_KEYS})
+    if key not in _FACTORIES:
+        print(
+            f"\n[DATOS] {cfg['ticker']} ({cfg['timeframe']}, feed={cfg['feed']}) "
+            f"desde {cfg['start_date']} (caché en {ALPACA_DIR / 'raw'})..."
+        )
+        raw = download_ohlcv_alpaca(
+            cfg["ticker"],
+            start=cfg["start_date"],
+            end=cfg.get("end_date"),
+            timeframe=cfg["timeframe"],
+            feed=cfg["feed"],
+            adjustment=cfg.get("adjustment", "all"),
+            cache_dir=ALPACA_DIR / "raw",
+        )
+        print(f"  Barras base: {raw.shape} | {raw.index[0]} → {raw.index[-1]}")
+        print("  Nota: el timestamp de Alpaca marca el inicio de la barra.")
+        factory = BarExperimentFactory(raw, base_minutes=cfg["base_minutes"])
+        daily = factory.daily
+        print(
+            f"  Sesión regular: {len(factory.df_base)} barras, {len(daily)} sesiones "
+            f"({daily.index[0].date()} → {daily.index[-1].date()})"
+        )
+        n_extreme = count_extreme_moves(daily)
+        if n_extreme:
+            print(f"  INFO: {n_extreme} movimientos diarios > 15% (retenidos).")
+        _FACTORIES[key] = factory
+    return _FACTORIES[key]
+
+
+# %%
+def _hpo_dir(cfg: dict[str, Any], hpo: dict[str, Any]) -> Path:
+    return ALPACA_DIR / "hpo" / hpo_fingerprint(cfg, hpo)
+
+
+def _empty_hpo(studies: dict[int, Any] | None = None) -> dict[str, Any]:
+    studies = studies or {}
+    return {
+        "studies": studies,
+        "summary": pd.DataFrame(),
+        "trials": trials_dataframe(studies),
+        "horizon": None,
+        "best": {},
+    }
+
+
+def run_hpo(
+    config: dict[str, Any] | None = None,
+    hpo: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Etapa 0: optimización de hiperparámetros (un estudio por horizonte).
+
+    Con ``hpo["run"] = True`` corre (o reanuda) los estudios de
+    :func:`thesis.volatility_hpo.run_lstm_hpo`; con ``False`` solo carga los
+    que ya existen en disco.  Todo se decide en **validación**.
 
     Returns
     -------
     dict[str, Any]
-        Datos crudos diarios, dataset, particiones, arrays (en natural y
-        escalados), escaladores, secuencias, ``DataLoader`` de train,
-        tensores de val/test, matrices HAR alineadas y el vector de targets
-        de train alineado con las secuencias.
+        ``studies`` (por horizonte), ``summary`` (mejor trial por horizonte),
+        ``trials`` (todos), ``horizon`` elegido y ``best`` (parámetros para
+        :data:`CONFIG`); vacíos si no hay estudios.
+    """
+    import optuna
+
+    cfg = _merge_config(config)
+    hpo = {**HPO, **(hpo or {})}
+    storage_dir = _hpo_dir(cfg, hpo)
+    db = storage_dir / "hpo.db"
+
+    if hpo["run"]:
+        studies = run_lstm_hpo(
+            load_factory(cfg),
+            cfg,
+            horizons=hpo["horizons"],
+            n_trials=hpo["n_trials"],
+            storage_dir=storage_dir,
+            space=hpo["space"],
+            max_seq_len=hpo["max_seq_len"],
+            overrides=hpo["overrides"],
+            alphas=cfg["linear_alphas"],
+            device=torch.device("cpu"),
+        )
+    elif db.exists():
+        storage = f"sqlite:///{db}"
+        names = set(optuna.study.get_all_study_names(storage))
+        studies = {
+            H: optuna.load_study(study_name=f"lstm_vol_H{H}", storage=storage)
+            for H in hpo["horizons"]
+            if f"lstm_vol_H{H}" in names
+        }
+        print(f"[HPO] Estudios cargados de {db}: H = {sorted(studies)}")
+    else:
+        print(f"[HPO] No hay estudios en {storage_dir}; se usa CONFIG tal cual.")
+        return _empty_hpo()
+
+    summary = summarize_hpo(studies)
+    if summary.empty:
+        print("[HPO] Ningún trial completo todavía; se usa CONFIG tal cual.")
+        return _empty_hpo(studies)
+
+    H = hpo["horizon"] or select_horizon(summary, by=hpo["select_by"])
+    best = {**hpo["overrides"], **best_params(studies, H)}
+    best.pop("linear_alpha", None)  # se vuelve a elegir en validación
+
+    cols = [
+        "horizon", "n_complete", "val_linex", "bar_minutes", "lookback_days",
+        "hidden", "dropout", "lr", "batch_size", "skill_lstm", "skill_lineal",
+        "r2_lstm", "r2_lineal", "r2_harrv", "sharpe_lstm", "sharpe_base", "n",
+    ]
+    print("\n[HPO] Mejor trial por horizonte (métricas de validación):")
+    print(
+        summary[[c for c in cols if c in summary]].to_string(
+            index=False, float_format=lambda x: f"{x:.4g}"
+        )
+    )
+    if (summary["n"] < 50).any():
+        print(
+            "  AVISO: con H grande la validación tiene pocos puntos no solapados; "
+            "el objetivo es ruidoso."
+        )
+    criterion = f"H fijo = {hpo['horizon']}" if hpo["horizon"] else hpo["select_by"]
+    print(f"\n[HPO] Horizonte elegido: H = {H} (criterio: {criterion})")
+    print(f"  Parámetros: {best}")
+    return {
+        "studies": studies,
+        "summary": summary,
+        "trials": trials_dataframe(studies),
+        "horizon": H,
+        "best": best,
+    }
+
+
+# %%
+def prepare_data(config: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Etapa 1: datos del experimento (barras, features, orígenes, splits).
+
+    Remuestrea las barras base a ``bar_minutes``, calcula las features por
+    barra, divide por sesión en train/val/test, purga las barras cuyo target
+    cruza la frontera, ajusta escalador y PCA **solo con train** y define
+    los orígenes de pronóstico (todas las barras en train; una de cada H
+    sesiones en val/test).
+
+    Unidades
+    --------
+    ``y_log``: log de la volatilidad realizada forward anualizada.
+    ``y_s``: lo mismo estandarizado con media y desviación del train.
+    ``X``: proyección de las features estandarizadas sobre las componentes
+    principales del train (adimensional).
+
+    Returns
+    -------
+    dict[str, Any]
+        Experimento de :meth:`thesis.volatility_bars.BarExperimentFactory.build`.
     """
     cfg = _merge_config(config)
-    cache_dir = Path(cfg["cache_dir"])
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    dataset_path = cache_dir / "dataset.csv"
-    raw_daily_path = cache_dir / "raw_daily.csv"
-
+    Path(cfg["cache_dir"]).mkdir(parents=True, exist_ok=True)
     with open(cfg["config_path"], "w") as f:
         json.dump(
             {
@@ -317,164 +489,29 @@ def prepare_data(config: dict[str, Any] | None = None) -> dict[str, Any]:
         )
     print("[CONFIG] Guardada en:", cfg["config_path"])
 
-    # --- Descarga o caché del dataset diario ---
-    if dataset_path.exists() and raw_daily_path.exists():
-        print(f"\n[CACHE] Cargando dataset desde {cache_dir}")
-        data = pd.read_csv(dataset_path, index_col=0, parse_dates=True)
-        raw = pd.read_csv(raw_daily_path, index_col=0, parse_dates=True)
-    else:
-        print(
-            f"\n[DATOS] Descargando {cfg['ticker']} ({cfg['timeframe']}, "
-            f"feed={cfg['feed']}) desde {cfg['start_date']}..."
-        )
-        raw_intraday = download_ohlcv_alpaca(
-            cfg["ticker"],
-            start=cfg["start_date"],
-            end=cfg.get("end_date"),
-            timeframe=cfg["timeframe"],
-            feed=cfg["feed"],
-            adjustment=cfg.get("adjustment", "all"),
-            cache_dir=cache_dir,
-        )
-        n_extreme = count_extreme_moves(raw_intraday)
-        if n_extreme:
-            print(
-                f"  INFO: {n_extreme} movimientos intradía > 15% detectados (retenidos)."
-            )
-        print(
-            f"  Forma intradía: {raw_intraday.shape} | "
-            f"{raw_intraday.index[0]} → {raw_intraday.index[-1]}"
-        )
-        print("  Nota: el timestamp de Alpaca marca el inicio de la barra.")
+    exp = build_experiment(load_factory(cfg), cfg)
 
-        raw = aggregate_intraday_to_daily(raw_intraday)
-        print(
-            f"  Forma diaria: {raw.shape} | "
-            f"{raw.index[0].date()} → {raw.index[-1].date()}"
-        )
-
-        data = build_volatility_dataset_from_intraday(
-            raw_intraday, horizon=cfg["forecast_horizon"]
-        )
-        print(f"\n[DATASET] {len(data)} observaciones limpias tras dropna.")
-        print(f"  Período: {data.index[0].date()} → {data.index[-1].date()}")
-
-        raw.to_csv(raw_daily_path)
-        data.to_csv(dataset_path)
-        print(f"  Raw diario y dataset guardados en {cache_dir}")
-
-    n_extreme = count_extreme_moves(raw)
-    if n_extreme:
-        print(f"  INFO: {n_extreme} movimientos diarios > 15% detectados (retenidos).")
-
-    # --- División temporal ---
-    train_df, val_df, test_df = temporal_split(data, cfg["train_end"], cfg["val_end"])
-
-    # --- Purga de frontera (fuga de labels) ---
-    train_df = purge_boundary_labels(train_df, cfg["forecast_horizon"])
-    val_df = purge_boundary_labels(val_df, cfg["forecast_horizon"])
-    fcols = cfg["features"]
-
-    X_tr = train_df[fcols].values.astype(np.float32)
-    X_vl = val_df[fcols].values.astype(np.float32)
-    X_te = test_df[fcols].values.astype(np.float32)
-
-    y_tr = train_df["target_log_vol"].values.astype(np.float32)
-    y_vl = val_df["target_log_vol"].values.astype(np.float32)
-    y_te = test_df["target_log_vol"].values.astype(np.float32)
-
-    print(f"[DIVISIONES] Train: {len(X_tr)} | Val: {len(X_vl)} | Test: {len(X_te)}")
-    print(f"  Train: {train_df.index[0].date()} → {train_df.index[-1].date()}")
-    print(f"  Val:   {val_df.index[0].date()} → {val_df.index[-1].date()}")
-    print(f"  Test:  {test_df.index[0].date()} → {test_df.index[-1].date()}")
-
-    # --- Escalado ---
-    scaled = scale_splits(X_tr, X_vl, X_te, y_tr, y_vl, y_te)
-    X_tr_s, X_vl_s, X_te_s = scaled["X_train"], scaled["X_val"], scaled["X_test"]
-    y_tr_s, y_vl_s, y_te_s = scaled["y_train"], scaled["y_val"], scaled["y_test"]
-    X_scaler = scaled["X_scaler"]
-    y_scaler = scaled["y_scaler"]
-
-    # --- PCA sobre las features estandarizadas (ajuste solo en train) ---
-    pcs = pca_splits(
-        X_tr_s, X_vl_s, X_te_s, n_components=cfg["pca_components"], seed=SEED
-    )
-    X_tr_pca, X_vl_pca, X_te_pca = pcs["X_train"], pcs["X_val"], pcs["X_test"]
-    pca = pcs["pca"]
-    evr = pcs["explained_variance_ratio"]
+    evr = exp["explained_variance_ratio"]
+    L, b = exp["lookback_bars"], exp["bars_per_day"]
     print(
-        f"[PCA] {len(fcols)} features → {pca.n_components_} componentes "
-        f"(varianza explicada en train: {evr.sum():.1%})"
+        f"\n[BARRAS] {cfg['bar_minutes']} min → {b} barras/sesión; "
+        f"secuencias de {L} barras ({cfg['lookback_days']} sesiones)."
     )
-    print("  Por componente: " + ", ".join(f"{v:.1%}" for v in evr))
-
-    # --- Secuencias para la LSTM ---
-    LB = cfg["lookback"]
-    Xtr_seq, ytr_seq = make_sequences(X_tr_pca, y_tr_s, LB)
-    Xvl_seq, yvl_seq = make_sequences(X_vl_pca, y_vl_s, LB)
-    Xte_seq, yte_seq = make_sequences(X_te_pca, y_te_s, LB)
-
     print(
-        f"[SECUENCIAS] Train: {Xtr_seq.shape} | Val: {Xvl_seq.shape} | Test: {Xte_seq.shape}"
+        f"[PCA] {len(cfg['features'])} features → {exp['pca'].n_components_} "
+        f"componentes (varianza explicada en train: {evr.sum():.1%})"
     )
-
-    train_ds = TensorDataset(torch.from_numpy(Xtr_seq), torch.from_numpy(ytr_seq))
-    train_loader = DataLoader(
-        train_ds, batch_size=cfg["batch_size"], shuffle=True, drop_last=True
+    for split in ("train", "val", "test"):
+        d = exp["dates"][split]
+        print(
+            f"[{split.upper():5s}] {len(exp['origins'][split]):6d} orígenes | "
+            f"{pd.Timestamp(d[0]).date()} → {pd.Timestamp(d[-1]).date()}"
+        )
+    print(
+        f"  Val/test: un pronóstico cada H = {exp['horizon']} sesiones "
+        "(sin solapamiento)."
     )
-
-    X_vl_t = torch.from_numpy(Xvl_seq)
-    y_vl_t = torch.from_numpy(yvl_seq)
-    X_te_t = torch.from_numpy(Xte_seq)
-
-    # --- Baseline HAR-RV ---
-    har_X_tr = align_har_features_with_sequences(train_df[fcols], ytr_seq, LB)
-    har_X_te = align_har_features_with_sequences(test_df[fcols], yte_seq, LB)
-    y_tr_raw_aligned = y_tr[LB : LB + len(ytr_seq)]
-
-    har = HARRVModel()
-    har.fit(har_X_tr, y_tr_raw_aligned)
-    print(har.summary())
-
-    return {
-        "raw": raw,
-        "data": data,
-        "train_df": train_df,
-        "val_df": val_df,
-        "test_df": test_df,
-        "X_tr": X_tr,
-        "X_vl": X_vl,
-        "X_te": X_te,
-        "y_tr": y_tr,
-        "y_vl": y_vl,
-        "y_te": y_te,
-        "X_tr_s": X_tr_s,
-        "X_vl_s": X_vl_s,
-        "X_te_s": X_te_s,
-        "y_tr_s": y_tr_s,
-        "y_vl_s": y_vl_s,
-        "y_te_s": y_te_s,
-        "X_scaler": X_scaler,
-        "y_scaler": y_scaler,
-        "X_tr_pca": X_tr_pca,
-        "X_vl_pca": X_vl_pca,
-        "X_te_pca": X_te_pca,
-        "pca": pca,
-        "Xtr_seq": Xtr_seq,
-        "ytr_seq": ytr_seq,
-        "Xvl_seq": Xvl_seq,
-        "yvl_seq": yvl_seq,
-        "Xte_seq": Xte_seq,
-        "yte_seq": yte_seq,
-        "train_loader": train_loader,
-        "X_vl_t": X_vl_t,
-        "y_vl_t": y_vl_t,
-        "X_te_t": X_te_t,
-        "har_X_tr": har_X_tr,
-        "har_X_te": har_X_te,
-        "har": har,
-        "y_tr_raw_aligned": y_tr_raw_aligned,
-    }
+    return exp
 
 
 # %%
@@ -482,291 +519,184 @@ def train_and_infer(
     config: dict[str, Any] | None = None,
     prepared: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Etapa 2: entrenamiento de la LSTM e inferencia sobre el test.
+    """Etapa 2: entrena la LSTM, ajusta Lineal y HAR-RV y predice val/test.
 
-    Si ya existe ``inference_path`` para el fingerprint actual, carga el
-    ``history`` y salta el entrenamiento.  En caso contrario entrena la LSTM
-    con early stopping, carga el mejor checkpoint, predice sobre el test y
-    persiste las predicciones **en espacio log y sin suavizar**.
-
-    El suavizado EWMA no se aplica aquí: vive en :func:`smooth_predictions`
-    para poder cambiar ``smoothing_window`` sin volver a entrenar.  La
-    semilla se fija en esta etapa (y no en el post-proceso) para que el
-    entrenamiento sea reproducible.
+    Si ya existe ``inference_path`` para el fingerprint actual, lo carga y
+    no reentrena.  Las predicciones se guardan **crudas**, en log.
 
     Unidades
     --------
-    ``y_*_log``: log de la volatilidad anualizada (predicciones crudas).
-    ``sigma_bar``: volatilidad anualizada (sigma), mediana del **train**.
-    ``ret_te_aligned``: retornos logarítmicos diarios del test alineados con
-    el forecast operable (``dates[j+1]``), de longitud ``n_eval - 1``.
-
-    Parameters
-    ----------
-    config : dict[str, Any] | None
-        Sobrescribe claves de :data:`CONFIG`.
-    prepared : dict[str, Any] | None
-        Salida de :func:`prepare_data`.
+    ``y_*_log``: log de la volatilidad anualizada.  ``sigma_bar``: mediana
+    del train en volatilidad anualizada.  ``bt_ret``: retornos logarítmicos
+    diarios de las sesiones ``d+1 … d+H`` de cada origen de test.
 
     Returns
     -------
     dict[str, Any]
-        ``model``, ``history`` y ``har`` (``None`` si se usó caché de
-        inferencia).
+        Artefacto de inferencia (también en disco) más ``model`` (``None``
+        si se usó caché).
     """
     cfg = _merge_config(config)
-    if prepared is None:
-        raise ValueError("train_and_infer requiere el diccionario 'prepared'.")
-
     inference_path = Path(cfg["inference_path"])
     if inference_path.exists():
-        print(f"\n[CACHE] Inferencia encontrada en {inference_path}; saltando entrenamiento.")
+        print(f"\n[CACHE] Inferencia encontrada en {inference_path}; no se reentrena.")
         with open(inference_path, "rb") as f:
-            art = pickle.load(f)
-        return {"model": None, "history": art["history"], "har": None}
+            return {**pickle.load(f), "model": None}
+    if prepared is None:
+        raise ValueError("train_and_infer requiere el diccionario 'prepared'.")
+    exp = prepared
 
-    set_volatility_seed(SEED)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"[DISPOSITIVO] Usando: {device}")
 
-    LB = cfg["lookback"]
-    Xtr_seq = prepared["Xtr_seq"]
-    ytr_seq = prepared["ytr_seq"]
-    yte_seq = prepared["yte_seq"]
-    har = prepared["har"]
-
-    # --- Entrenamiento de la LSTM ---
-    n_features = Xtr_seq.shape[-1]
-    model = VolatilityLSTM(n_features, cfg["hidden"], cfg["dropout"])
-    n_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
-    n_seq_train = len(ytr_seq)
-
-    print(f"\n[LSTM] Parámetros entrenables: {n_params:,}")
-    print(
-        f"  n_secuencias_train / n_params = {n_seq_train / n_params:.4f}  "
-        f"({'OK (>1)' if n_seq_train / n_params > 1 else 'ADVERTENCIA: sobredeterminado'})"
-    )
-
     print("\n[LSTM] Entrenando...")
-    history = train_lstm(
-        model,
-        prepared["train_loader"],
-        prepared["X_vl_t"],
-        prepared["y_vl_t"],
-        cfg,
-        device,
-    )
-
-    # --- Predicciones en test ---
-    model.load_state_dict(torch.load(cfg["model_path"], map_location=device))
-    model.eval()
-    with torch.no_grad():
-        y_pred_lstm = model(prepared["X_te_t"].to(device)).cpu().numpy()
-
-    y_pred_har_te = har.predict(prepared["har_X_te"])[: len(yte_seq)]
-
-    n_eval = min(len(yte_seq), len(y_pred_lstm), len(y_pred_har_te))
-
-    y_scaler = prepared["y_scaler"]
-    y_true_log = y_scaler.inverse_transform(
-        prepared["y_te_s"][LB : LB + n_eval].reshape(-1, 1)
-    ).ravel()
-    y_lstm_log = y_scaler.inverse_transform(
-        y_pred_lstm[:n_eval].reshape(-1, 1)
-    ).flatten()
-    y_har_log = y_pred_har_te[:n_eval]
-
-    # sigma_bar: mediana del TRAIN en espacio sigma (evita look-ahead).
-    sigma_bar = float(np.median(np.exp(prepared["y_tr_raw_aligned"])) + 1e-8)
-
-    te_dates = prepared["test_df"].index
-    te_log_ret = (
-        np.log(prepared["raw"]["Close"] / prepared["raw"]["Close"].shift(1))
-        .reindex(te_dates)
-        .fillna(0.0)
-        .values
-    )
-    # Alineación forecast ↔ retorno operado: el forecast ``j`` se origina al
-    # cierre de ``dates[j-1]`` y predice los retornos de ``dates[j+1 ... j+H]``;
-    # por tanto el retorno operable es el de ``dates[j+1]`` (el último forecast
-    # no es operable porque su ventana cae fuera del test).
-    ret_te_aligned = te_log_ret[LB + 1 : LB + n_eval]
-    dates = te_dates[LB : LB + n_eval]
-    bt_dates = te_dates[LB + 1 : LB + n_eval]
-
-    # --- Persistencia de artefactos ---
-    with open(cfg["inference_path"], "wb") as f:
-        pickle.dump(
-            {
-                "dates": dates,
-                "bt_dates": bt_dates,
-                "y_true_log": y_true_log,
-                "y_lstm_log": y_lstm_log,
-                "y_har_log": y_har_log,
-                "sigma_bar": sigma_bar,
-                "ret_te_aligned": ret_te_aligned,
-                "history": history,
-            },
-            f,
-        )
-    print(f"  Inferencia (log, sin suavizar) guardada → {cfg['inference_path']}")
-
-    with open(cfg["scaler_path"], "wb") as f:
-        pickle.dump(prepared["X_scaler"], f)
-    with open(cfg["target_scaler_path"], "wb") as f:
-        pickle.dump(prepared["y_scaler"], f)
-    with open(cfg["pca_path"], "wb") as f:
-        pickle.dump(prepared["pca"], f)
+    fit = train_lstm_on_experiment(exp, cfg, device)
+    n_tr = len(exp["origins"]["train"])
     print(
-        f"  Escaladores y PCA guardados → {cfg['scaler_path']}, "
-        f"{cfg['target_scaler_path']}, {cfg['pca_path']}"
+        f"  Parámetros entrenables: {fit['n_params']:,} | orígenes de train: {n_tr:,}"
     )
 
-    return {"model": model, "history": history, "har": har}
+    lin = fit_linear_on_experiment(exp, cfg["linear_alphas"])
+    n_coef = 1 + exp["lookback_bars"] * exp["X"].shape[1]
+    print(
+        f"\n[LINEAL] {n_coef} coeficientes; alpha (ridge) elegido en "
+        f"validación: {lin['alpha']:g}"
+    )
+
+    har = fit_har_on_experiment(exp)
+    print(har["model"].summary())
+
+    preds_val = {
+        "LSTM": fit["pred_log"]["val"],
+        "Lineal": lin["pred_log"]["val"],
+        "HAR-RV": har["pred_log"]["val"],
+    }
+    val_scores = split_scores(exp, preds_val, "val", cfg)
+    print(
+        "\n[VALIDACIÓN] "
+        + ", ".join(
+            f"{k} = {v:.4f}"
+            for k, v in val_scores.items()
+            if k.startswith(("skill", "r2"))
+        )
+    )
+
+    bt = exp["backtest"]["test"]
+    art = {
+        "horizon": exp["horizon"],
+        "bar_minutes": exp["bar_minutes"],
+        "lookback_bars": exp["lookback_bars"],
+        "dates": exp["dates"]["test"],
+        "y_true_log": exp["y_log"]["test"],
+        "y_lstm_log": fit["pred_log"]["test"],
+        "y_lin_log": lin["pred_log"]["test"],
+        "y_har_log": har["pred_log"]["test"],
+        "persistence": exp["persistence"]["test"],
+        "sigma_bar": exp["sigma_bar"],
+        "bt_ret": bt["ret"],
+        "bt_dates": bt["dates"],
+        "bt_ret_warmup": bt["ret_warmup"],
+        "linear_alpha": lin["alpha"],
+        "val_scores": val_scores,
+        "history": fit["history"],
+    }
+    with open(inference_path, "wb") as f:
+        pickle.dump(art, f)
+    print(f"  Inferencia (log, cruda) guardada → {inference_path}")
+    return {**art, "model": fit["model"]}
 
 
 # %%
-def smooth_predictions(config: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Etapa 3: suavizado EWMA de las predicciones (re-ejecutable).
+def load_predictions(config: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Etapa 3: lee la inferencia y pasa a volatilidad anualizada (cruda).
 
-    Lee ``lstm_vol_alpaca_inference.pkl`` (predicciones crudas en espacio
-    log) y aplica un suavizado exponencial **causal**
-    ``ewm(span=smoothing_window, adjust=False)`` sobre el período de test.
-    No requiere volver a entrenar: cambiar ``smoothing_window`` y
-    re-ejecutar esta celda actualiza métricas y figuras sin tocar el modelo
-    ni los datos.
-
-    La **verdad no se suaviza**: ``y_true`` es el target crudo, de modo que
-    la evaluación mide al modelo contra el objetivo declarado.  El EWMA se
-    aplica sólo a los pronósticos (``y_lstm``/``y_har``) y sirve como vista
-    secundaria para trading; las versiones sin suavizar se exponen como
-    ``y_*_raw``.
-
-    Unidades
-    --------
-    Entrada: log de la volatilidad anualizada.  Salida: volatilidad
-    anualizada (sigma).
-
-    Parameters
-    ----------
-    config : dict[str, Any] | None
-        Sobrescribe claves de :data:`CONFIG`.
+    No hay suavizado: ``y_true`` es el target y ``y_lstm``, ``y_lin`` y
+    ``y_har`` son los pronósticos tal cual, uno por bloque de H sesiones.
 
     Returns
     -------
     dict[str, Any]
-        ``y_true``, ``y_lstm``, ``y_har`` (sigma), ``y_true_raw``,
-        ``y_lstm_raw``, ``y_har_raw``, ``sigma_bar``, ``ret_te_aligned``,
-        ``dates`` y ``bt_dates``.
+        Series en sigma, ``persistence``, ``sigma_bar``, fechas de los
+        orígenes (``dates``) y de los retornos operados (``bt_dates``),
+        ``bt_ret``, ``bt_ret_warmup``, ``horizon`` y ``history``.
     """
     cfg = _merge_config(config)
-    if not Path(cfg["inference_path"]).exists():
+    path = Path(cfg["inference_path"])
+    if not path.exists():
         raise FileNotFoundError(
-            f"No existe {cfg['inference_path']}: ejecuta antes la etapa de "
-            "entrenamiento (train_and_infer)."
+            f"No existe {path}: ejecuta antes la etapa de entrenamiento "
+            "(train_and_infer)."
         )
-    with open(cfg["inference_path"], "rb") as f:
+    with open(path, "rb") as f:
         art = pickle.load(f)
-
-    if "bt_dates" not in art:
-        raise KeyError(
-            f"{cfg['inference_path']} no contiene 'bt_dates': vuelve a ejecutar "
-            "la etapa de entrenamiento (train_and_infer) para regenerarlo."
-        )
-
-    span = cfg["smoothing_window"]
-    print(f"\n[SUAVIZADO] EWMA causal (span={span}) sobre el período de test.")
-    print(f"  Origen: {cfg['inference_path']}")
-
-    def _ewm(x: np.ndarray) -> np.ndarray:
-        return pd.Series(x).ewm(span=span, adjust=False).mean().to_numpy()
-
-    # La verdad se conserva cruda: el suavizado sólo afecta a los pronósticos.
-    y_true_raw = np.exp(art["y_true_log"])
-    y_lstm = np.exp(_ewm(art["y_lstm_log"]))
-    y_har = np.exp(_ewm(art["y_har_log"]))
-
+    keep = (
+        "persistence", "sigma_bar", "dates", "bt_dates", "bt_ret", "bt_ret_warmup",
+        "horizon", "history", "val_scores", "linear_alpha",
+    )
     return {
-        "y_true": y_true_raw,
-        "y_lstm": y_lstm,
-        "y_har": y_har,
-        "y_true_raw": y_true_raw,
-        "y_lstm_raw": np.exp(art["y_lstm_log"]),
-        "y_har_raw": np.exp(art["y_har_log"]),
-        "sigma_bar": art["sigma_bar"],
-        "ret_te_aligned": art["ret_te_aligned"],
-        "dates": art["dates"],
-        "bt_dates": art["bt_dates"],
+        "y_true": np.exp(art["y_true_log"]),
+        "y_lstm": np.exp(art["y_lstm_log"]),
+        "y_lin": np.exp(art["y_lin_log"]),
+        "y_har": np.exp(art["y_har_log"]),
+        **{k: art[k] for k in keep},
     }
 
 
 # %%
 def compute_metrics(
     config: dict[str, Any] | None = None,
-    smoothed: dict[str, Any] | None = None,
+    preds: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Etapa 4: métricas comparativas LSTM vs HAR-RV.
+    """Etapa 4: métricas de test de LSTM, HAR-RV y Lineal (crudas).
 
-    Evalúa los pronósticos **crudos** contra la verdad cruda (métricas
-    primarias, las que se escriben en ``metrics_alpaca.csv``), aplica el test
-    de Diebold-Mariano, escribe ``metrics_alpaca.csv`` e imprime el checklist
-    de validación.  Es re-ejecutable sin reentrenar: basta con re-ejecutar
-    tras cambiar ``smoothing_window``.
-
-    Las métricas calculadas sobre los pronósticos **suavizados** se imprimen
-    como vista secundaria para trading; no son el estimando declarado (la
-    verdad nunca se suaviza).
+    Los errores no se solapan (un pronóstico cada H sesiones), así que el
+    test de Diebold-Mariano usa ``h = 1``.
 
     Unidades
     --------
-    Todas las métricas se calculan en espacio sigma (volatilidad anualizada).
-
-    Parameters
-    ----------
-    config : dict[str, Any] | None
-        Sobrescribe claves de :data:`CONFIG`.
-    smoothed : dict[str, Any] | None
-        Salida de :func:`smooth_predictions`.  Si es ``None`` se calcula.
+    Todas las métricas en volatilidad anualizada (sigma).
 
     Returns
     -------
     dict[str, Any]
-        ``lstm`` y ``har`` (diccionarios de métricas primarias raw-vs-raw),
-        ``lstm_smoothed`` y ``har_smoothed`` (vista secundaria), ``dm`` (test
-        Diebold-Mariano) y ``metrics_df`` (tabla escrita en disco).
+        ``lstm``, ``har``, ``lin`` (diccionarios de métricas), ``dm`` (por
+        par de modelos) y ``metrics_df`` (escrito en disco).
     """
     cfg = _merge_config(config)
-    if smoothed is None:
-        smoothed = smooth_predictions(cfg)
+    preds = preds if preds is not None else load_predictions(cfg)
+    y_true = preds["y_true"]
+    models = {
+        "LSTM": preds["y_lstm"],
+        "HAR-RV": preds["y_har"],
+        "Lineal": preds["y_lin"],
+    }
 
-    y_true = smoothed["y_true"]
-    y_lstm_raw = smoothed["y_lstm_raw"]
-    y_har_raw = smoothed["y_har_raw"]
-    y_lstm = smoothed["y_lstm"]
-    y_har = smoothed["y_har"]
+    print(
+        f"\n[EVALUACIÓN] Test: {len(y_true)} pronósticos no solapados "
+        f"(H = {preds['horizon']})."
+    )
+    m = {name: evaluate_forecasts(y_true, p, label=name) for name, p in models.items()}
+    for name, p in models.items():
+        m[name]["Sesgo"] = float(np.mean(p - y_true))
 
-    # --- Evaluación comparativa (métricas primarias: raw vs raw) ---
-    print("\n[EVALUACIÓN] Desempeño en el conjunto de test (raw vs raw):")
-    m_lstm = evaluate_forecasts(y_true, y_lstm_raw, label="LSTM")
-    m_har = evaluate_forecasts(y_true, y_har_raw, label="HAR-RV (Baseline)")
+    dm = {
+        f"{a} vs {b}": diebold_mariano_test(
+            y_true - models[a], y_true - models[b], h=1, labels=(a, b)
+        )
+        for a, b in (("LSTM", "HAR-RV"), ("LSTM", "Lineal"), ("Lineal", "HAR-RV"))
+    }
 
-    e_lstm = y_true - y_lstm_raw
-    e_har = y_true - y_har_raw
-    dm = diebold_mariano_test(e_lstm, e_har, h=cfg["forecast_horizon"])
-
-    metrics_df = pd.DataFrame([m_lstm, m_har])
+    metrics_df = pd.DataFrame(list(m.values()))
     metrics_df.to_csv(cfg["metrics_path"], index=False)
     print(f"\n  Métricas guardadas → {cfg['metrics_path']}")
-
-    # --- Vista secundaria: pronósticos suavizados (sólo para trading) ---
     print(
-        "\n[NOTA] Las métricas suavizadas siguientes son una vista secundaria "
-        "para trading; el estimando declarado es el raw-vs-raw de arriba."
+        metrics_df[["model", "R2", "RMSE", "MAE", "QLIKE", "Sesgo"]].to_string(
+            index=False
+        )
     )
-    m_lstm_smooth = evaluate_forecasts(y_true, y_lstm, label="LSTM (suavizado)")
-    m_har_smooth = evaluate_forecasts(y_true, y_har, label="HAR-RV (suavizado)")
 
-    print("\n[CHECKLIST DE VALIDACIÓN]")
+    print("\n[CHECKLIST DE VALIDACIÓN] (LSTM, test)")
+    m_lstm = m["LSTM"]
     flags = {
         "R² > 0.08": m_lstm["R2"] > 0.08,
         "Dir. Acc. > 0.55": m_lstm["Dir_Acc"] > 0.55,
@@ -775,69 +705,60 @@ def compute_metrics(
         "MZ F p > 0.05 (insesgado)": m_lstm["MZ_F_pval"] > 0.05,
     }
     for check, passed in flags.items():
-        icon = "✓" if passed else "✗"
-        print(f"  {icon}  {check}")
+        print(f"  {'✓' if passed else '✗'}  {check}")
 
     return {
-        "lstm": m_lstm,
-        "har": m_har,
-        "lstm_smoothed": m_lstm_smooth,
-        "har_smoothed": m_har_smooth,
+        "lstm": m["LSTM"],
+        "har": m["HAR-RV"],
+        "lin": m["Lineal"],
         "dm": dm,
         "metrics_df": metrics_df,
     }
 
 
 # %%
+def _backtest(
+    preds: dict[str, Any], sigma_hat: np.ndarray, cfg: dict[str, Any]
+) -> dict[str, Any]:
+    """Vol-timing en test con rebalanceo cada H sesiones."""
+    return run_vol_timing_backtest(
+        preds["bt_ret"],
+        sigma_hat,
+        preds["sigma_bar"],
+        cfg["cost_bps"],
+        mom_window=cfg["mom_window"],
+        ret_warmup=preds["bt_ret_warmup"],
+        rf_annual=cfg["rf_annual"],
+        rebalance_every=preds["horizon"],
+    )
+
+
 def run_backtest_and_strategies(
     config: dict[str, Any] | None = None,
-    smoothed: dict[str, Any] | None = None,
+    preds: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Etapa 5: backtest de vol-timing y comparación de estrategias.
+    """Etapa 5: backtest de vol-timing con la LSTM (test).
 
-    Re-ejecutable sin reentrenar ni re-metricar: cambiar ``cost_bps`` y
-    re-ejecutar esta celda actualiza el backtest.
-
-    Unidades
-    --------
-    ``ret_te_aligned``: retornos logarítmicos diarios, alineados con el
-    forecast operable (``bt_dates``).  ``y_lstm``: volatilidad anualizada
-    predicha.  ``sigma_bar``: volatilidad anualizada de referencia (mediana
-    del train).  La señal base es de momentum (signo de la media móvil de los
-    retornos) y se calcula dentro de ``run_vol_timing_backtest``, con un
-    desplazamiento causal de una barra.
-
-    Parameters
-    ----------
-    config : dict[str, Any] | None
-        Sobrescribe claves de :data:`CONFIG`.
-    smoothed : dict[str, Any] | None
-        Salida de :func:`smooth_predictions`.  Si es ``None`` se calcula.
+    Al cierre de cada origen ``d`` se fija la posición de las sesiones
+    ``d+1 … d+H``: signo del momentum ``M_t(252)`` (con retornos hasta ``d``)
+    escalado por ``σ̄ / σ̂``.  Re-ejecutable sin reentrenar (p. ej. al
+    cambiar ``cost_bps``).
 
     Returns
     -------
     dict[str, Any]
-        ``backtest`` (series y métricas de la estrategia), ``summary``
-        (DataFrame con las tres estrategias), ``asset_stats`` (buy & hold) y
-        ``bt_dates`` (fechas de los retornos operados).
+        ``backtest``, ``summary`` (Vol-Timed, Baseline, Buy & Hold),
+        ``asset_stats`` y ``bt_dates``.
     """
     cfg = _merge_config(config)
-    if smoothed is None:
-        smoothed = smooth_predictions(cfg)
+    preds = preds if preds is not None else load_predictions(cfg)
 
-    y_lstm = smoothed["y_lstm"]
-    sigma_bar = smoothed["sigma_bar"]
-    ret_te_aligned = smoothed["ret_te_aligned"]
-    bt_dates = smoothed["bt_dates"]
-
-    print("\n[BACKTEST] Estrategia de vol-timing (período de test)...")
-    # El último forecast no es operable (su ventana cae fuera del test): se
-    # descarta para que ``ret_te_aligned``, ``y_lstm[:-1]`` y ``bt_dates``
-    # tengan la misma longitud.
-    bt = run_vol_timing_backtest(
-        ret_te_aligned, y_lstm[:-1], sigma_bar, cfg["cost_bps"]
+    print(
+        f"\n[BACKTEST] Vol-timing en test, rebalanceo cada {preds['horizon']} "
+        "sesiones..."
     )
-    asset_stats = summarize_returns(np.expm1(ret_te_aligned))
+    bt = _backtest(preds, preds["y_lstm"], cfg)
+    asset_stats = summarize_returns(np.expm1(preds["bt_ret"]), rf_annual=cfg["rf_annual"])
 
     summary = pd.DataFrame(
         [
@@ -864,70 +785,91 @@ def run_backtest_and_strategies(
             },
         ]
     )
-
     print(summary.to_string(index=False, float_format=lambda x: f"{x:+.4f}"))
     print(f"\n  Mejora Sharpe vs baseline: {bt['sharpe_improvement']:+.4f}")
     print(f"  Mejora Sharpe vs buy & hold: {bt['sharpe_vs_bh']:+.4f}")
-
     if bt["sharpe_improvement"] > 0.2:
         print("  ✓ Mejora > 0.2 Sharpe: la predicción de vol agrega valor.")
     else:
         print("  ✗ Mejora ≤ 0.2: la predicción de vol es marginal para el sizing.")
-
     return {
         "backtest": bt,
         "summary": summary,
         "asset_stats": asset_stats,
-        "bt_dates": bt_dates,
+        "bt_dates": preds["bt_dates"],
     }
 
 
 # %%
-def run_experiment(config: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Ejecuta el pipeline completo encadenando las etapas.
+def run_controls(
+    config: dict[str, Any] | None = None,
+    preds: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Etapa 5b: la misma regla de posicionamiento con distintos ``σ̂``.
 
-    Equivale a ejecutar, en orden, :func:`prepare_data`,
-    :func:`train_and_infer`, :func:`smooth_predictions`,
-    :func:`compute_metrics` y :func:`run_backtest_and_strategies`.  Se usa
-    desde código (tests, scripts); en el cuaderno cada etapa tiene su propia
-    celda para poder re-ejecutar el post-proceso sin reentrenar.
-
-    Parameters
-    ----------
-    config : dict[str, Any] | None
-        Sobrescribe claves de :data:`CONFIG`.  Si es ``None`` se usa la
-        configuración por defecto.
+    LSTM, HAR-RV, la regresión lineal (mismos predictores y rezagos que la
+    LSTM) y la persistencia (volatilidad realizada de las últimas H
+    sesiones), con la misma ``σ̄``, la misma señal de momentum y el mismo
+    rebalanceo cada H sesiones.  ``Base`` (``f = 1``) es el caso sin
+    pronóstico.
 
     Returns
     -------
     dict[str, Any]
-        Resultados del experimento: dataset, predicciones, métricas,
-        historial de entrenamiento y estadísticas del backtest.
+        ``strategies`` (retorno, Sharpe, caída máxima y exposición media).
     """
     cfg = _merge_config(config)
+    preds = preds if preds is not None else load_predictions(cfg)
+    sigma_hats = {
+        "Vol (LSTM)": preds["y_lstm"],
+        "Vol (HAR-RV)": preds["y_har"],
+        "Vol (lineal)": preds["y_lin"],
+        "Vol (persistencia)": preds["persistence"],
+    }
+    rows = []
+    for name, sig in sigma_hats.items():
+        bt = _backtest(preds, sig, cfg)
+        rows.append(
+            {
+                "strategy": name,
+                "total_return": bt["total_vol"],
+                "sharpe": bt["sharpe_vol"],
+                "maxdd": bt["maxdd_vol"],
+                "exposure": bt["exposure_vol"],
+            }
+        )
+    rows.append(
+        {
+            "strategy": "Base",
+            "total_return": bt["total_base"],
+            "sharpe": bt["sharpe_base"],
+            "maxdd": bt["maxdd_base"],
+            "exposure": bt["exposure_base"],
+        }
+    )
+    strategies = pd.DataFrame(rows)
+    print("\n[CONTROLES] Estrategia con distintos sigma_hat (test):")
+    print(strategies.to_string(index=False, float_format=lambda x: f"{x:+.4f}"))
+    return {"strategies": strategies}
 
+
+# %%
+def run_experiment(config: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Pipeline completo (sin HPO): datos → entrenamiento → métricas → backtest."""
+    cfg = _merge_config(config)
     prepared = prepare_data(cfg)
     trained = train_and_infer(cfg, prepared)
-    smoothed = smooth_predictions(cfg)
-    metrics = compute_metrics(cfg, smoothed)
-    backtest = run_backtest_and_strategies(cfg, smoothed)
-
+    preds = load_predictions(cfg)
+    metrics = compute_metrics(cfg, preds)
+    backtest = run_backtest_and_strategies(cfg, preds)
+    controls = run_controls(cfg, preds)
     return {
-        "raw": prepared["raw"],
-        "data": prepared["data"],
-        "train_df": prepared["train_df"],
-        "val_df": prepared["val_df"],
-        "test_df": prepared["test_df"],
-        "model": trained["model"],
-        "har": trained["har"],
-        "history": trained["history"],
-        "metrics": {"lstm": metrics["lstm"], "har": metrics["har"]},
-        "dm": metrics["dm"],
-        "backtest": backtest["backtest"],
-        "summary": backtest["summary"],
-        "y_true": smoothed["y_true"],
-        "y_lstm": smoothed["y_lstm"],
-        "y_har": smoothed["y_har"],
+        "prepared": prepared,
+        "trained": trained,
+        "preds": preds,
+        "metrics": metrics,
+        "backtest": backtest,
+        "controls": controls,
     }
 
 
@@ -935,258 +877,233 @@ def run_experiment(config: dict[str, Any] | None = None) -> dict[str, Any]:
 # ## Ejecución por etapas
 #
 # Cada etapa tiene su propia celda para poder re-ejecutar el post-proceso
-# (suavizado, métricas y backtest) sin volver a entrenar ni volver a
-# descargar los datos.
+# (métricas, backtest y figuras) sin volver a entrenar.
+
+# %%
+# ### Etapa 0: optimización de hiperparámetros
+#
+# Cambiar ``HPO["run"] = True`` para correr (o reanudar) los estudios.  Con
+# ``False`` se cargan los que ya existan; si no hay ninguno se usa
+# :data:`CONFIG` tal cual.  ``BEST_CONFIG`` es la configuración con la que
+# corren las etapas siguientes.
+
+if __name__ == "__main__":
+    hpo_result = run_hpo(CONFIG, HPO)
+    BEST_CONFIG = {**CONFIG, **hpo_result["best"]}
 
 # %%
 # ### Etapas 1-2: datos y entrenamiento
-#
-# Descarga los datos, entrena la LSTM una sola vez y escribe
-# ``lstm_vol_alpaca_inference.pkl`` con las predicciones crudas (log, sin
-# suavizar).
 
 if __name__ == "__main__":
-    prepared = prepare_data(CONFIG)
-    trained = train_and_infer(CONFIG, prepared)
-
+    prepared = prepare_data(BEST_CONFIG)
+    trained = train_and_infer(BEST_CONFIG, prepared)
 
 # %%
-# ### Etapa 3: suavizado
-#
-# Cambiar ``CONFIG["smoothing_window"]`` y re-ejecutar **esta celda** (y las
-# siguientes) actualiza métricas y figuras sin reentrenar.
+# ### Etapa 3: predicciones (crudas)
 
 if __name__ == "__main__":
-    smoothed = smooth_predictions(CONFIG)
-
+    preds = load_predictions(BEST_CONFIG)
 
 # %%
 # ### Etapa 4: métricas
 
 if __name__ == "__main__":
-    metrics = compute_metrics(CONFIG, smoothed)
-
+    metrics = compute_metrics(BEST_CONFIG, preds)
 
 # %%
 # ### Etapa 5: backtest y estrategias
 #
 # Cambiar ``CONFIG["cost_bps"]`` y re-ejecutar **esta celda** actualiza el
-# backtest sin reentrenar ni re-metricar.
+# backtest sin reentrenar.
 
 if __name__ == "__main__":
-    backtest = run_backtest_and_strategies(CONFIG, smoothed)
+    backtest = run_backtest_and_strategies(BEST_CONFIG, preds)
 
+# %%
+# ### Etapa 5b: controles (regresión lineal, HAR-RV y persistencia)
+
+if __name__ == "__main__":
+    controls = run_controls(BEST_CONFIG, preds)
 
 # %%
 # ## Gráficas
 #
-# Las figuras se dibujan *in situ* en este cuaderno, y no dentro de
-# ``src/thesis/volatility_evaluation.py``, para poder personalizarlas sin
-# tocar las funciones generales y sin reiniciar el kernel.  Todas llevan el
-# prefijo ``lstm_vol_alpaca_`` para no pisar las del cuaderno diario.
+# Las figuras se dibujan *in situ* para poder personalizarlas sin tocar las
+# funciones de ``src/``.  Todas llevan el prefijo ``lstm_vol_alpaca_``.
 
 # %%
 # ### Estilo
 #
-# Fondo blanco, tipografía estándar de matplotlib y cuadrícula muy tenue.
+# Estilo común de la tesis (``styles/thesis.mplstyle``): ancho de texto de
+# 155 mm, cuerpo a 12 pt y LaTeX.
 
 if __name__ == "__main__":
-    plt.rcParams.update(
-        {
-            "figure.facecolor": "white",
-            "axes.facecolor": "white",
-            "savefig.facecolor": "white",
-            "axes.grid": True,
-            "grid.alpha": 0.3,
-            "grid.linestyle": "--",
-            "grid.linewidth": 0.5,
-            "axes.spines.top": False,
-            "axes.spines.right": False,
-            "font.size": 10,
-            "legend.frameon": False,
-        }
-    )
+    plt.style.use(_ROOT / "styles" / "thesis.mplstyle")
+    W = plt.rcParams["figure.figsize"][0]  # \textwidth en pulgadas
 
-    # Nombres de los archivos PNG donde se guarda cada figura.
+    #: Figuras de este cuaderno: ``figures/Volatilidad_LSTM_Alpaca/``.
+    FIG_DIR = _ROOT / "figures" / "Volatilidad_LSTM_Alpaca"
+    FIG_DIR.mkdir(parents=True, exist_ok=True)
+
     PLOT_PATHS = {
-        "loss": "lstm_vol_alpaca_loss.png",
-        "predictions": "lstm_vol_alpaca_predictions.png",
-        "timeseries": "lstm_vol_alpaca_timeseries.png",
-        "adaptability": "lstm_vol_alpaca_adaptability.png",
-        "backtest": "lstm_vol_alpaca_backtest.png",
-        "ranks": "lstm_vol_alpaca_ranks.png",
-        "april2025": "lstm_vol_alpaca_april2025.png",
+        "loss": FIG_DIR / "lstm_vol_alpaca_loss.pdf",
+        "predictions": FIG_DIR / "lstm_vol_alpaca_predictions.pdf",
+        "timeseries": FIG_DIR / "lstm_vol_alpaca_timeseries.pdf",
+        "adaptability": FIG_DIR / "lstm_vol_alpaca_adaptability.pdf",
+        "backtest": FIG_DIR / "lstm_vol_alpaca_backtest.pdf",
+        "ranks": FIG_DIR / "lstm_vol_alpaca_ranks.pdf",
+        "april2025": FIG_DIR / "lstm_vol_alpaca_april2025.pdf",
+        "hpo_horizon": FIG_DIR / "lstm_vol_alpaca_hpo_horizon.pdf",
+        "hpo_bars": FIG_DIR / "lstm_vol_alpaca_hpo_bars.pdf",
     }
 
 # %%
 # ### Datos comunes
 #
-# Todo lo que necesitan las figuras viene de ``smoothed`` (etapa 3), de modo
-# que estas celdas se pueden re-ejecutar sin volver a entrenar la LSTM.
+# Un punto por origen de test (cada H sesiones); el pronóstico de ``d`` cubre
+# ``d+1 … d+H``, por eso las series se dibujan como escalones.
 
 if __name__ == "__main__":
-    # ``y_true`` es el target **crudo** (la verdad no se suaviza) y
-    # ``y_lstm``/``y_har`` son los pronósticos suavizados (EWMA), que son los
-    # que se usan para operar.
-    y_true = smoothed["y_true"]
-    y_lstm = smoothed["y_lstm"]
-    y_har = smoothed["y_har"]
-
-    # ``dates`` viene alineado con las predicciones (mismo ``n_eval`` que al
-    # entrenar), así que no hay que volver a indexar el DataFrame de test.
-    dates = smoothed["dates"]
-
-    # ``bt_dates`` son las fechas de los retornos operados por el backtest:
-    # el forecast ``j`` opera el retorno de ``bt_dates[j]`` (longitud
-    # ``n_eval - 1``, porque el último forecast no es operable).
-    bt_dates = smoothed["bt_dates"]
+    y_true = preds["y_true"]
+    y_lstm = preds["y_lstm"]
+    y_har = preds["y_har"]
+    y_lin = preds["y_lin"]
+    dates = pd.DatetimeIndex(preds["dates"])
+    bt_dates = pd.DatetimeIndex(preds["bt_dates"])
+    H = preds["horizon"]
+    STEP = {"drawstyle": "steps-post"} if H > 1 else {}
 
 # %%
 # ### 1. Pérdida de entrenamiento
 
 if __name__ == "__main__":
-    history = trained["history"]
-
-    fig, ax = plt.subplots(figsize=(8, 4))
-    ax.plot(history["train_loss"], color="C0", lw=1.2, label="Train")
-    ax.plot(history["val_loss"], color="C1", lw=1.2, label="Validación")
+    history = preds["history"]
+    fig, ax = plt.subplots()
+    ax.plot(history["train_loss"], color=pal.BLUE, lw=1.2, label="Entrenamiento")
+    ax.plot(history["val_loss"], color=pal.ROSE, lw=1.2, label="Validación")
     ax.set_xlabel("Época")
-    ax.set_ylabel("Pérdida LINEX")
-    ax.set_title("Pérdida de entrenamiento")
+    ax.set_ylabel(r"$\ell_{\text{LINEX}}$")
     ax.legend()
-    fig.tight_layout()
-    fig.savefig(PLOT_PATHS["loss"], dpi=150, bbox_inches="tight")
+    fig.savefig(PLOT_PATHS["loss"])
     plt.show()
 
 # %%
 # ### 2. Predicción frente a realidad
 
 if __name__ == "__main__":
-    fig, ax = plt.subplots(figsize=(5.5, 5.5))
-    ax.scatter(y_true, y_lstm, s=6, alpha=0.35, color="C0")
-    lo = min(y_true.min(), y_lstm.min())
-    hi = max(y_true.max(), y_lstm.max())
-    ax.plot([lo, hi], [lo, hi], "--", color="black", lw=1.0, alpha=0.6)
+    fig, ax = plt.subplots(figsize=(W, 0.8 * W))
+    ax.scatter(y_true, y_lstm, s=8, alpha=0.5, color=pal.BLUE, label="LSTM")
+    ax.scatter(
+        y_true, y_lin, s=8, alpha=0.5, color=pal.GREEN, marker="^", label="Lineal"
+    )
+    lo = min(y_true.min(), y_lstm.min(), y_lin.min())
+    hi = max(y_true.max(), y_lstm.max(), y_lin.max())
+    ax.plot([lo, hi], [lo, hi], "--", color=pal.INK, lw=1.0, alpha=0.6)
     ax.set_xlabel("Volatilidad real (anualizada)")
     ax.set_ylabel("Volatilidad predicha (anualizada)")
-    ax.set_title("LSTM: predicho vs real")
     ax.text(
         0.05,
         0.93,
-        f"R² = {r2_score(y_true, y_lstm):.4f}",
+        rf"$R^2_{{\text{{LSTM}}}} = {metrics['lstm']['R2']:.3f}$, "
+        rf"$R^2_{{\text{{lineal}}}} = {metrics['lin']['R2']:.3f}$",
         transform=ax.transAxes,
     )
-    fig.tight_layout()
-    fig.savefig(PLOT_PATHS["predictions"], dpi=150, bbox_inches="tight")
+    ax.legend(loc="lower right")
+    fig.savefig(PLOT_PATHS["predictions"])
     plt.show()
 
 # %%
 # ### 3. Evolución de la volatilidad
 
 if __name__ == "__main__":
-    fig, ax = plt.subplots(figsize=(11, 4))
-    ax.plot(dates, y_true, color="black", lw=1.2, label="Real")
-    ax.plot(dates, y_lstm, color="C0", lw=1.0, label="LSTM")
-    ax.plot(dates, y_har, color="C1", lw=1.0, ls="--", label="HAR-RV")
+    fig, ax = plt.subplots()
+    ax.fill_between(
+        dates,
+        0,
+        y_true,
+        color=pal.GREY,
+        alpha=0.3,
+        zorder=1,
+        label="Real",
+        step="post" if H > 1 else None,
+    )
+    ax.plot(dates, y_lstm, color=pal.BLUE, lw=0.9, zorder=3, label="LSTM", **STEP)
+    ax.plot(dates, y_har, color=pal.ROSE, lw=0.9, zorder=2, label="HAR-RV", **STEP)
+    ax.plot(
+        dates, y_lin, color=pal.GREEN, lw=0.9, ls="--", zorder=2, label="Lineal", **STEP
+    )
     ax.set_xlabel("Fecha")
-    ax.set_ylabel("Volatilidad anualizada")
-    ax.set_title("Volatilidad realizada forward — test")
-    ax.legend()
-    ax.xaxis.set_major_formatter(mdates.DateFormatter("%Y-%m"))
-    fig.autofmt_xdate()
-    fig.tight_layout()
-    fig.savefig(PLOT_PATHS["timeseries"], dpi=150, bbox_inches="tight")
+    ax.set_ylabel(rf"$\sigma^{{({H})}}$ anual")
+    ax.set_ylim(bottom=0)
+    ax.legend(frameon=False)
+    fig.savefig(PLOT_PATHS["timeseries"])
     plt.show()
 
 # %%
 # ### 4. Adaptabilidad post-shock
+#
+# Con H > 1 el eje cuenta pronósticos (bloques de H sesiones), no días.
 
 if __name__ == "__main__":
-    horizon = 11
-    mae_lstm, hl_lstm = calculate_adaptability(
-        y_true, y_lstm, horizon=horizon, threshold=2.5
-    )
-    mae_har, hl_har = calculate_adaptability(
-        y_true, y_har, horizon=horizon, threshold=2.5
-    )
-    k = np.arange(1, horizon + 1)
-
-    fig, ax = plt.subplots(figsize=(7, 4))
-    ax.plot(
-        k,
-        mae_lstm,
-        color="C0",
-        marker="o",
-        ms=4,
-        lw=1.2,
-        label=f"LSTM (t½ = {hl_lstm:.1f} d)" if not np.isnan(hl_lstm) else "LSTM",
-    )
-    ax.plot(
-        k,
-        mae_har,
-        color="C1",
-        marker="s",
-        ms=4,
-        lw=1.2,
-        ls="--",
-        label=f"HAR-RV (t½ = {hl_har:.1f} d)" if not np.isnan(hl_har) else "HAR-RV",
-    )
-    ax.set_xlabel("Días hábiles post-shock (k)")
-    ax.set_ylabel("Error medio absoluto (MAE)")
-    ax.set_title("Adaptabilidad post-shock")
-    ax.set_xticks(k[::2])
-    ax.legend()
-    fig.tight_layout()
-    fig.savefig(PLOT_PATHS["adaptability"], dpi=150, bbox_inches="tight")
-    plt.show()
+    k_max = 11
+    curves = {
+        name: calculate_adaptability(y_true, p, horizon=k_max, threshold=2.5)
+        for name, p in (("LSTM", y_lstm), ("HAR-RV", y_har), ("Lineal", y_lin))
+    }
+    if all(np.allclose(c[0], 0.0) for c in curves.values()):
+        print("[ADAPTABILIDAD] No hay shocks suficientes en el test para este H; se omite.")
+    else:
+        k = np.arange(1, k_max + 1)
+        fig, ax = plt.subplots(figsize=(W, 0.55 * W))
+        styles = {
+            "LSTM": (pal.BLUE, "o", "-"),
+            "HAR-RV": (pal.ROSE, "s", "--"),
+            "Lineal": (pal.GREEN, "^", ":"),
+        }
+        for name, (mae, hl) in curves.items():
+            color, marker, ls = styles[name]
+            label = rf"{name} ($t_{{1/2}} = {hl:.1f}$)" if not np.isnan(hl) else name
+            ax.plot(k, mae, color=color, marker=marker, ms=4, lw=1.2, ls=ls, label=label)
+        ax.set_xlabel(rf"Pronósticos post-shock $k$ (bloques de {H} sesiones)")
+        ax.set_ylabel("Error medio absoluto (MAE)")
+        ax.set_xticks(k[::2])
+        ax.legend()
+        fig.savefig(PLOT_PATHS["adaptability"])
+        plt.show()
 
 # %%
 # ### 5. Backtest de vol-timing
 
 if __name__ == "__main__":
-    # Se lee del resultado de la etapa 5 para que un cambio de ``cost_bps``
-    # se refleje al re-dibujar la figura.
     bt = backtest["backtest"]
-
-    # Los retornos del backtest son simples: la riqueza es ``cumprod(1 + r)``
-    # y las fechas son las del retorno operado (``bt_dates``).
-    equity_vol = np.cumprod(1.0 + bt["ret_vol"])
-    equity_base = np.cumprod(1.0 + bt["ret_base"])
-    equity_bh = np.cumprod(1.0 + bt["ret_bh"])
-
-    fig, ax = plt.subplots(figsize=(11, 4))
+    fig, ax = plt.subplots()
     ax.plot(
         bt_dates,
-        equity_vol,
-        color="C0",
+        np.cumprod(1.0 + bt["ret_vol"]),
+        color=pal.BLUE,
         lw=1.3,
         label=f"Con Volatilidad (SR = {bt['sharpe_vol']:.2f})",
     )
     ax.plot(
         bt_dates,
-        equity_base,
-        color="C1",
+        np.cumprod(1.0 + bt["ret_base"]),
+        color=pal.ROSE,
         lw=1.3,
         ls="--",
         label=f"Base (SR = {bt['sharpe_base']:.2f})",
     )
-
     ax.plot(
         bt_dates,
-        equity_bh,
-        color="black",
+        np.cumprod(1.0 + bt["ret_bh"]),
+        color=pal.INK,
         lw=1.3,
         ls=":",
-        label=f"Buy & Hold (SR = {bt['sharpe_bh']:.2f})",
+        label=rf"Buy \& Hold (SR = {bt['sharpe_bh']:.2f})",
     )
     ax.set_xlabel("Fecha")
     ax.set_ylabel("Retorno acumulado")
-    ax.set_title("Backtest de vol-timing — test")
-    ax.legend()
-    ax.xaxis.set_major_formatter(mdates.DateFormatter("%Y-%m"))
-    fig.autofmt_xdate()
-    fig.tight_layout()
-    fig.savefig(PLOT_PATHS["backtest"], dpi=150, bbox_inches="tight")
+    ax.legend(loc="upper left")
+    fig.savefig(PLOT_PATHS["backtest"])
     plt.show()
 
 # %%
@@ -1194,109 +1111,154 @@ if __name__ == "__main__":
 
 if __name__ == "__main__":
     rank_true = stats.rankdata(y_true)
-
-    fig, ax = plt.subplots(figsize=(5.5, 5.5))
+    fig, ax = plt.subplots(figsize=(W, 0.8 * W))
     ax.scatter(
-        rank_true,
-        stats.rankdata(y_lstm),
-        s=5,
-        alpha=0.3,
-        color="C0",
-        label="LSTM",
+        rank_true, stats.rankdata(y_lstm), s=8, alpha=0.5, color=pal.BLUE, label="LSTM"
+    )
+    ax.scatter(
+        rank_true, stats.rankdata(y_har), s=8, alpha=0.5, color=pal.ROSE, label="HAR-RV"
     )
     ax.scatter(
         rank_true,
-        stats.rankdata(y_har),
-        s=5,
-        alpha=0.3,
-        color="C1",
-        label="HAR-RV",
+        stats.rankdata(y_lin),
+        s=8,
+        alpha=0.5,
+        color=pal.GREEN,
+        marker="^",
+        label="Lineal",
     )
     ax.set_xlabel("Rango: volatilidad real")
     ax.set_ylabel("Rango: volatilidad predicha")
-    ax.set_title("Correlación de rangos: LSTM vs HAR-RV")
     ax.legend()
-    fig.tight_layout()
-    fig.savefig(PLOT_PATHS["ranks"], dpi=150, bbox_inches="tight")
+    fig.savefig(PLOT_PATHS["ranks"])
     plt.show()
 
 # %%
 # ### 7. Abril 2025: tarifas
 #
-# Volatilidad realizada forward frente a la predicción de la LSTM durante
-# abril de 2025, con los anuncios de las tarifas recíprocas marcados:
-# "Liberation Day" (2 de abril) y la pausa de 90 días acordada con China
-# (9 de abril).
-#
-# El filtrado es exclusivamente temporal: no se descartan observaciones por
-# magnitud de volatilidad, porque eso introduciría un sesgo de selección.
+# Volatilidad realizada forward frente a los pronósticos durante 2025, con
+# los anuncios de las tarifas recíprocas marcados: "Liberation Day" (2 de
+# abril) y la pausa de 90 días (9 de abril).  El filtrado es exclusivamente
+# temporal (no por magnitud), para no introducir sesgo de selección.
 
 if __name__ == "__main__":
     mask = (dates >= "2025-01-01") & (dates <= "2025-08-01")
-
-    eventos = [
-        (pd.Timestamp("2025-04-02"), "2 abr: Liberation Day", "2 abr"),
-        (pd.Timestamp("2025-04-09"), "9 abr: pausa de 90 días", "9 abr"),
-    ]
-
-    fig, ax = plt.subplots(figsize=(11, 4))
-    ax.plot(
-        dates[mask],
-        y_true[mask],
-        color="black",
-        lw=1.2,
-        label="Realizada (forward)",
-    )
-    ax.plot(
-        dates[mask],
-        y_lstm[mask],
-        color="C0",
-        lw=1.0,
-        label="Predicción LSTM",
-    )
-    ax.plot(
-        dates[mask],
-        y_har[mask],
-        color="C1",
-        lw=1.0,
-        ls="--",
-        label="HAR-RV",
-    )
-    for fecha, etiqueta, texto in eventos:
-        ax.axvline(fecha, color="C3", ls="--", lw=1.0, alpha=0.9, label=etiqueta)
-        ax.annotate(
-            texto,
-            xy=(fecha, 1.0),
-            xycoords=("data", "axes fraction"),
-            xytext=(4, -4),
-            textcoords="offset points",
-            va="top",
-            ha="left",
-            fontsize=8,
-            color="C3",
+    if not mask.any():
+        print("[ABRIL 2025] El test no cubre 2025; se omite la figura.")
+    else:
+        eventos = [
+            (pd.Timestamp("2025-04-02"), "2 abr"),
+            (pd.Timestamp("2025-04-09"), "9 abr"),
+        ]
+        fig, ax = plt.subplots()
+        ax.plot(
+            dates[mask],
+            y_true[mask],
+            color=pal.INK,
+            lw=1.2,
+            label="Realizada (forward)",
+            **STEP,
         )
+        ax.plot(dates[mask], y_lstm[mask], color=pal.BLUE, lw=1.0, label="LSTM", **STEP)
+        ax.plot(
+            dates[mask], y_har[mask], color=pal.ROSE, lw=1.0, ls="--", label="HAR-RV", **STEP
+        )
+        ax.plot(
+            dates[mask], y_lin[mask], color=pal.GREEN, lw=1.0, ls=":", label="Lineal", **STEP
+        )
+        for fecha, texto in eventos:
+            ax.axvline(fecha, color=pal.PURPLE, ls="--", lw=1.0, alpha=0.9)
+            ax.annotate(
+                texto,
+                xy=(fecha, 1.0),
+                xycoords=("data", "axes fraction"),
+                xytext=(4, -4),
+                textcoords="offset points",
+                va="top",
+                ha="left",
+                color=pal.PURPLE,
+            )
+        y_lo, y_hi = ax.get_ylim()
+        ax.set_ylim(y_lo, y_hi + 0.25 * (y_hi - y_lo))
+        ax.set_xlabel("Fecha")
+        ax.set_ylabel("Volatilidad anualizada")
+        ax.legend(loc="upper right")
+        ax.xaxis.set_major_formatter(mdates.DateFormatter("%b"))
+        fig.savefig(PLOT_PATHS["april2025"])
+        plt.show()
 
-    # Holgura arriba para que anotaciones y leyenda no tapen las series.
-    y_lo, y_hi = ax.get_ylim()
-    ax.set_ylim(y_lo, y_hi + 0.25 * (y_hi - y_lo))
+# %%
+# ### 8. HPO: ¿qué horizonte conviene predecir?
+#
+# *Skill* de validación frente al HAR-RV del mismo horizonte,
+# ``1 - MSE / MSE_HAR`` en log-volatilidad, del mejor trial de cada H
+# (0 = igual que el HAR-RV).
 
-    ax.set_xlabel("Fecha")
-    ax.set_ylabel("Volatilidad anualizada")
-    ax.set_title("Volatilidad realizada vs predicción LSTM — abril de 2025")
-    ax.legend(loc="upper right", fontsize=8)
-    ax.xaxis.set_major_formatter(mdates.DateFormatter("%d %b"))
-    fig.autofmt_xdate()
-    fig.tight_layout()
-    fig.savefig(PLOT_PATHS["april2025"], dpi=150, bbox_inches="tight")
-    plt.show()
+if __name__ == "__main__":
+    summary_hpo = hpo_result["summary"]
+    if summary_hpo.empty:
+        print("[HPO] Sin estudios: no hay figuras de la optimización.")
+    else:
+        x = np.arange(len(summary_hpo))
+        fig, ax = plt.subplots(figsize=(W, 0.6 * W))
+        ax.axhline(0.0, color=pal.GRID, lw=0.8)
+        ax.plot(x, summary_hpo["skill_lstm"], color=pal.BLUE, marker="o", label="LSTM")
+        ax.plot(
+            x,
+            summary_hpo["skill_lineal"],
+            color=pal.ROSE,
+            marker="s",
+            ls="--",
+            label="Lineal",
+        )
+        ax.set_xticks(x, [str(h) for h in summary_hpo["horizon"]])
+        ax.set_xlabel(r"Horizonte $H$ (sesiones)")
+        ax.set_ylabel(r"\textit{Skill} vs HAR-RV (validación)")
+        ax.legend()
+        fig.savefig(PLOT_PATHS["hpo_horizon"])
+        plt.show()
+
+# %%
+# ### 9. HPO: tamaño de barra
+#
+# Para cada horizonte y tamaño de barra, *skill* de validación del trial con
+# menor LINEX (el objetivo de la búsqueda).  El *skill* sí es comparable
+# entre horizontes; la LINEX no.
+
+if __name__ == "__main__":
+    trials = hpo_result["trials"]
+    if trials.empty or "user_attrs_skill_lstm" not in trials:
+        print("[HPO] Sin trials completos: no hay figura por tamaño de barra.")
+    else:
+        done = trials[trials["state"] == "COMPLETE"]
+        best_tr = done.loc[
+            done.groupby(["horizon", "params_bar_minutes"])["value"].idxmin()
+        ]
+        bars = sorted(best_tr["params_bar_minutes"].unique())
+        pos = {b: i for i, b in enumerate(bars)}
+        horizons = sorted(best_tr["horizon"].unique())
+        fig, ax = plt.subplots(figsize=(W, 0.6 * W))
+        ax.axhline(0.0, color=pal.GRID, lw=0.8)
+        for color, h in zip(pal.categorical(len(horizons)), horizons, strict=True):
+            g = best_tr[best_tr["horizon"] == h].sort_values("params_bar_minutes")
+            ax.plot(
+                [pos[b] for b in g["params_bar_minutes"]],
+                g["user_attrs_skill_lstm"],
+                color=color,
+                marker="o",
+                label=rf"$H = {h}$",
+            )
+        ax.set_xticks(range(len(bars)), [str(int(b)) for b in bars])
+        ax.set_xlabel("Barra (minutos)")
+        ax.set_ylabel(r"\textit{Skill} LSTM vs HAR-RV (validación)")
+        ax.legend(ncol=min(3, len(horizons)))
+        fig.savefig(PLOT_PATHS["hpo_bars"])
+        plt.show()
 
 # %%
 # ## Publicación de métricas en el ledger
 #
-# Esta celda envía las métricas principales del experimento al ledger
-# estandarizado de la tesis.  No recalcula nada: reutiliza los diccionarios
-# ``CONFIG``, ``metrics`` y ``backtest`` producidos por las etapas
-# anteriores.
+# Reutiliza ``BEST_CONFIG``, ``metrics``, ``backtest`` y ``hpo_result``.
 
 if __name__ == "__main__":
     from thesis.results import publish
@@ -1304,10 +1266,12 @@ if __name__ == "__main__":
     publish(
         experiment_id="volatility/lstm_alpaca",
         payload={
-            "config": CONFIG,
+            "config": BEST_CONFIG,
+            "best_params": hpo_result["best"],
             "metrics": {
                 "LSTM": metrics["lstm"],
                 "HAR-RV": metrics["har"],
+                "Lineal": metrics["lin"],
             },
             "backtest": backtest["backtest"],
             "summary": backtest["summary"],
