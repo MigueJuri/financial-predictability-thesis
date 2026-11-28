@@ -110,8 +110,11 @@ fig.savefig(FIG_DIR / "momentum_spy_scatter_grid.pdf")
 #
 # Ambas variables se anualizan como en la tesis: $M_t(\tau_p)$ y
 # $F_t(\tau_f)$ son retornos logarítmicos medios multiplicados por 252.
-mom_k = 180
-ret_k = 100
+#: Celda fija con la que se informan los predictores: τ_p = τ_f = medio año
+#: (la suma de ambas ventanas es un año).
+H = TRADING_DAYS // 2
+mom_k = H
+ret_k = H
 
 avg_momentum = (momentum_feature(price, mom_k) / mom_k) * TRADING_DAYS
 future_return = (forward_return(price, ret_k) / ret_k) * TRADING_DAYS
@@ -153,16 +156,16 @@ fig = plot_correlation_matrix(
     mom_corr_matrix, lookbacks, lookaheads,
     title="Momentum–Forward Pearson Correlation",
     cbar_label="Correlación de Pearson",
-    mark_cell=(TRADING_DAYS, TRADING_DAYS),  # celda fija de un año
+    mark_cell=(H, H),  # celda fija de medio año
 )
 fig.savefig(FIG_DIR / "momentum_spy_corr_matrix.pdf")
 
-# Celda fija τ_p = τ_f = 252 d con IC por bloques (la que se informa en el texto).
+# Celda fija τ_p = τ_f = 126 d con IC por bloques (la que se informa en el texto).
 cell = fixed_cell_correlation(
-    log_ret, log_ret, TRADING_DAYS, TRADING_DAYS,
+    log_ret, log_ret, H, H,
     feature_op="sum", correlation="pearson", seed=SEED,
 )
-print(f"Celda fija (252 d, 252 d): {cell}")
+print(f"Celda fija ({H} d, {H} d): {cell}")
 
 # %%
 # ## Correlación momentum–retorno futuro en $\tau$ simétrico con banda nula

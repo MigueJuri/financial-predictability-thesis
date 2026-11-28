@@ -135,8 +135,11 @@ fig.savefig(FIG_DIR / "momentum_volatility_spy_scatter_grid.pdf")
 
 # %%
 # ## Análisis por cuantiles (ventana única)
-tau_p = 150
-tau_f = 170
+#: Celda fija con la que se informan los predictores: τ_p = τ_f = medio año
+#: (la suma de ambas ventanas es un año).
+H = TRADING_DAYS // 2
+tau_p = H
+tau_f = H
 
 feat_series = sharpe_feature(log_ret, tau_p)
 tgt_series = sharpe_target(log_ret, tau_p=tau_p, tau_f=tau_f)
@@ -175,19 +178,19 @@ fig = plot_correlation_matrix(
     xlabel=r"$\tau_p$",
     ylabel=r"$\tau_f$",
     cbar_label="Correlación de Pearson",
-    mark_cell=(TRADING_DAYS, TRADING_DAYS),  # celda fija de un año
+    mark_cell=(H, H),  # celda fija de medio año
 )
 fig.savefig(FIG_DIR / "momentum_volatility_spy_corr_matrix.pdf")
 
-# Celda fija τ_p = τ_f = 252 d con IC por bloques (la que se informa en el texto).
+# Celda fija τ_p = τ_f = 126 d con IC por bloques (la que se informa en el texto).
 cell = fixed_cell_correlation(
-    log_ret.shift(1), log_ret, TRADING_DAYS, TRADING_DAYS,
+    log_ret.shift(1), log_ret, H, H,
     feature_op=scaled_return_op,
     target_transform=future_return_over_past_volatility,
     target_window_type="fixed",
     correlation="pearson", seed=SEED,
 )
-print(f"Celda fija (252 d, 252 d): {cell}")
+print(f"Celda fija ({H} d, {H} d): {cell}")
 
 # %%
 # ## Configuración del experimento

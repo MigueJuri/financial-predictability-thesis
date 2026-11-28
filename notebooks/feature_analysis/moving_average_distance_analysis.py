@@ -151,8 +151,11 @@ fig.savefig(FIG_DIR / "ma_distance_spy_scatter_grid.pdf")
 
 # %%
 # ## Análisis por cuantiles (ventana única)
-tau_p = 180
-tau_f = 160
+#: Celda fija con la que se informan los predictores: τ_p = τ_f = medio año
+#: (la suma de ambas ventanas es un año).
+H = TRADING_DAYS // 2
+tau_p = H
+tau_f = H
 
 feat_series = distance_feature(log_price, tau_p)
 # tgt_series = future_distance_to_moving_average(

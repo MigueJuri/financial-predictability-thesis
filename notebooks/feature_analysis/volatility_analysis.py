@@ -36,7 +36,7 @@ import pandas as pd
 from thesis import palette as pal
 import matplotlib.pyplot as plt
 
-from thesis.config import DATA_DIR, END, START, TICKER, TRADING_DAYS
+from thesis.config import DATA_DIR, END, SEED, START, TICKER, TRADING_DAYS
 from thesis.market_data import load_multiple_prices, load_single_price
 from thesis.plotting import (
     plot_correlation_matrix,
@@ -47,6 +47,7 @@ from thesis.plotting import (
 from thesis.correlation import (
     compute_correlation_matrix,
     compute_cross_sectional_correlation,
+    fixed_cell_correlation,
 )
 from thesis.timeseries import log_returns
 
@@ -94,8 +95,11 @@ fig.savefig(FIG_DIR / "volatility_spy_scatter_grid.pdf")
 
 # %%
 # ## Análisis por cuantiles de volatilidad (ventana única)
-vol_window = 21
-target_window = 49
+#: Celda fija con la que se informan los predictores: τ_p = τ_f = medio año
+#: (la suma de ambas ventanas es un año).
+H = TRADING_DAYS // 2
+vol_window = H
+target_window = H
 
 vol_series = realised_volatility(log_ret, vol_window)
 target_series = log_ret.rolling(target_window).sum().shift(-target_window)
@@ -123,8 +127,16 @@ fig = plot_correlation_matrix(
     vol_corr_matrix, lookbacks, lookaheads,
     title="Volatility–Forward Pearson Correlation",
     cbar_label="Correlación de Pearson",
+    mark_cell=(H, H),  # celda fija de medio año
 )
 fig.savefig(FIG_DIR / "volatility_spy_corr_matrix.pdf")
+
+# Celda fija τ_p = τ_f = 126 d con IC por bloques (la que se informa en el texto).
+cell = fixed_cell_correlation(
+    log_ret, log_ret, H, H,
+    feature_op="std", correlation="pearson", seed=SEED,
+)
+print(f"Celda fija ({H} d, {H} d): {cell}")
 
 # %%
 # ## Análisis cross-sectional de volatilidad por sector
