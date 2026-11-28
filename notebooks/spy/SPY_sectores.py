@@ -182,8 +182,8 @@ if __name__ == "__main__":
         autopct=lambda p: rf"{p:.1f}\%" if p >= 4 else "",
         startangle=90,
         counterclock=False,
-        pctdistance=0.825,
-        wedgeprops=dict(width=0.35, edgecolor="white", linewidth=2),
+        pctdistance=0.725,
+        wedgeprops=dict(width=0.55, edgecolor="white", linewidth=2),
     )
     for text, wedge in zip(autotexts, wedges):
         r, g, b, _ = wedge.get_facecolor()
