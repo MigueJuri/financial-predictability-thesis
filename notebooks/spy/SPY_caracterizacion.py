@@ -998,7 +998,7 @@ if __name__ == "__main__":
     )
 
     ax.set_xlabel("Fecha")
-    ax.set_ylabel(r"$\mu_{\text{anual}}$")
+    ax.set_ylabel(r"$\mu$")
     # ax.set_title(
     #     f"{CONFIG['ticker']}: promedio móvil de "
     #     f"{CONFIG['return_ma_years']} años de retornos logarítmicos anualizados"
