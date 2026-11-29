@@ -173,6 +173,18 @@ CONFIG: dict[str, Any] = {
     # int = nº de componentes (las de mayor varianza); float en (0, 1) =
     # fracción de varianza a retener; None = todas (solo rotación).
     "pca_components": 20,
+    # Hiperparámetros: "auto" = los elige Optuna (ver HPO; sobreescriben a
+    # los valores de abajo); "manual" = se usan ``manual_params`` tal cual.
+    "hparams_mode": "manual",
+    "manual_params": {
+        "bar_minutes": 130,
+        "lookback_days": 8,
+        "hidden": 3,
+        "dropout": 0.2,
+        "lr": 1e-5,
+        "batch_size": 32,
+        "weight_decay": 1e-4,
+    },
     # Arquitectura
     "hidden": 12,
     "dropout": 0.2,
@@ -180,7 +192,7 @@ CONFIG: dict[str, Any] = {
     "batch_size": 16,
     "lr": 1e-4,
     "weight_decay": 1e-4,
-    "min_epochs": 50,
+    "min_epochs": 1,
     "max_epochs": 1000,
     "patience": 15,
     "grad_clip": 1.0,
@@ -924,23 +936,24 @@ def run_experiment(config: dict[str, Any] | None = None) -> dict[str, Any]:
 # %%
 # ### Etapa 0: optimización de hiperparámetros
 #
-# Cambiar ``HPO["run"] = True`` para correr (o reanudar) los estudios.  Con
-# ``False`` se cargan los que ya existan; si no hay ninguno se usa
-# :data:`CONFIG` tal cual.  ``BEST_CONFIG`` es la configuración con la que
-# corren las etapas siguientes.
+# ``CONFIG["hparams_mode"]`` elige el origen de los hiperparámetros:
+# ``"manual"`` usa ``CONFIG["manual_params"]``; ``"auto"`` usa Optuna (con
+# ``HPO["run"] = True`` corre o reanuda los estudios; con ``False`` carga los
+# que existan, y si no hay ninguno usa :data:`CONFIG` tal cual).
+# ``BEST_CONFIG`` es la configuración con la que corren las etapas siguientes.
 
 if __name__ == "__main__":
-    # Hiperparámetros fijados a mano (sin Optuna).  Lo no listado sale de CONFIG.
-    MANUAL: dict[str, Any] = {
-        "bar_minutes": 130,
-        "lookback_days": 1,
-        "hidden": 12,
-        "dropout": 0.2,
-        "lr": 1e-4,
-        "batch_size": 16,
-    }
-    hpo_result = _empty_hpo()  # las celdas de figuras/exportación lo esperan
-    BEST_CONFIG = {**CONFIG, **MANUAL}
+    if CONFIG["hparams_mode"] == "auto":
+        hpo_result = run_hpo(CONFIG, HPO)
+        BEST_CONFIG = {**CONFIG, **hpo_result["best"]}
+    elif CONFIG["hparams_mode"] == "manual":
+        hpo_result = _empty_hpo()  # las celdas de figuras/exportación lo esperan
+        BEST_CONFIG = {**CONFIG, **CONFIG["manual_params"]}
+        print(f"[HPO] Modo manual: {CONFIG['manual_params']}")
+    else:
+        raise ValueError(
+            f"hparams_mode debe ser 'auto' o 'manual', no {CONFIG['hparams_mode']!r}."
+        )
 
 # %%
 # ### Etapas 1-2: datos y entrenamiento
