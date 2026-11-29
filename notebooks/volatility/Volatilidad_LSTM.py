@@ -22,6 +22,9 @@
 # La lógica reutilizable vive en ``src/thesis/volatility.py``,
 # ``src/thesis/volatility_models.py`` y ``src/thesis/volatility_evaluation.py``.
 #
+# La etapa 0 (:func:`run_hpo`, opcional) optimiza los hiperparámetros con
+# Optuna sobre la pérdida de validación, igual que en el cuaderno Alpaca.
+#
 # El pipeline está partido en etapas re-ejecutables, cada una en su propia
 # celda: :func:`prepare_data` (datos) → :func:`train_and_infer` (entrenamiento
 # e inferencia) → :func:`smooth_predictions` (suavizado EWMA) →
@@ -37,6 +40,10 @@
 # %%
 from __future__ import annotations
 
+import contextlib
+import copy
+import hashlib
+import io
 import json
 import pickle
 import sys
@@ -63,7 +70,7 @@ _SRC = _ROOT / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from thesis.config import RISK_FREE_RATE, SEED, TRADING_DAYS
+from thesis.config import DATA_DIR, RISK_FREE_RATE, SEED, TRADING_DAYS
 from thesis.volatility import (
     align_har_features_with_sequences,
     build_volatility_dataset,
@@ -147,6 +154,49 @@ CONFIG: dict[str, Any] = {
     "inference_path": "inference.pkl",
 }
 
+#: Optimización de hiperparámetros (etapa 0, Optuna), misma estrategia que
+#: ``Volatilidad_LSTM_Alpaca.py``: TPE + ``MedianPruner``, estudio reanudable en
+#: SQLite y objetivo = mejor pérdida LINEX de **validación** (el test no
+#: interviene).  Es cara: ``run=False`` solo carga el estudio guardado.
+HPO: dict[str, Any] = {
+    "run": True,
+    # Trials totales del estudio (los ya terminados no se repiten).
+    "n_trials": 40,
+    # Listas = categóricas; tuplas = continuas (``lr``/``weight_decay`` en log).
+    "space": {
+        "lookback": [3, 5, 10, 15, 20],
+        "hidden": [3, 4, 8, 12, 16],
+        "dropout": (0.0, 0.4),
+        "lr": (1e-4, 3e-3),
+        "weight_decay": (1e-6, 1e-3),
+        "batch_size": [16, 32, 64],
+    },
+    # Entrenamiento más corto durante la búsqueda; el modelo final usa los
+    # mismos valores para reproducir el trial elegido.
+    "overrides": {"min_epochs": 10, "max_epochs": 150, "patience": 10},
+}
+
+#: Claves que definen los datos y el experimento (fingerprint del estudio).
+_HPO_KEYS: tuple[str, ...] = (
+    "ticker",
+    "start_date",
+    "train_end",
+    "val_end",
+    "forecast_horizon",
+    "linex_b",
+    "features",
+    "grad_clip",
+)
+
+#: Parámetros del espacio muestreados en escala logarítmica.
+_LOG_PARAMS: frozenset[str] = frozenset({"lr", "weight_decay"})
+
+#: Directorio raíz de los estudios de Optuna de este cuaderno.
+HPO_DIR: Path = DATA_DIR / "volatility_lstm" / "hpo"
+
+#: Descargas ya hechas (el HPO prepara los datos en cada trial).
+_RAW_CACHE: dict[tuple[str, str], pd.DataFrame] = {}
+
 
 # %%
 def _merge_config(config: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -160,6 +210,147 @@ def _merge_config(config: dict[str, Any] | None = None) -> dict[str, Any]:
     if "inference_path" not in (config or {}):
         cfg["inference_path"] = str(Path(cfg["model_path"]).with_name("inference.pkl"))
     return cfg
+
+
+# %%
+def hpo_fingerprint(cfg: dict[str, Any], hpo: dict[str, Any]) -> str:
+    """Fingerprint del estudio de Optuna.
+
+    Depende de los datos, de las claves fijas del experimento, del espacio de
+    búsqueda y de los ``overrides``, pero **no** del número de trials: así se
+    pueden añadir trials y reanudar.
+    """
+    fixed = {k: cfg.get(k) for k in _HPO_KEYS}
+    payload = {**fixed, **hpo["overrides"], "space": hpo["space"], "seed": SEED}
+    text = json.dumps(payload, sort_keys=True, default=str)
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def _suggest(trial: Any, space: dict[str, Any]) -> dict[str, Any]:
+    """Muestrea un juego de hiperparámetros de ``space`` (escalar = fijo)."""
+    params: dict[str, Any] = {}
+    for name, spec in space.items():
+        if isinstance(spec, list):
+            params[name] = trial.suggest_categorical(name, spec)
+        elif isinstance(spec, tuple):
+            lo, hi = spec
+            params[name] = trial.suggest_float(name, lo, hi, log=name in _LOG_PARAMS)
+        else:
+            params[name] = spec
+    return params
+
+
+def _hpo_objective(cfg: dict[str, Any], hpo: dict[str, Any], storage_dir: Path):
+    import optuna
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+    def objective(trial: optuna.Trial) -> float:
+        tcfg = {
+            **cfg,
+            **hpo["overrides"],
+            **_suggest(trial, hpo["space"]),
+            "model_path": str(storage_dir / "trial.pt"),
+            "config_path": str(storage_dir / "trial_config.json"),
+        }
+        with contextlib.redirect_stdout(io.StringIO()):
+            prep = prepare_data(tcfg)
+
+        set_volatility_seed(SEED)
+        model = VolatilityLSTM(prep["Xtr_seq"].shape[-1], tcfg["hidden"], tcfg["dropout"])
+
+        def report(epoch: int, val_loss: float) -> None:
+            trial.report(val_loss, epoch)
+            if trial.should_prune():
+                raise optuna.TrialPruned()
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            history = train_lstm(
+                model, prep["train_loader"], prep["X_vl_t"], prep["y_vl_t"],
+                tcfg, device, epoch_callback=report, verbose=False,
+            )
+        val_loss = np.asarray(history["val_loss"])
+        trial.set_user_attr("best_epoch", int(np.argmin(val_loss)) + 1)
+        trial.set_user_attr("n_train", int(len(prep["ytr_seq"])))
+        trial.set_user_attr(
+            "n_params", int(sum(p.numel() for p in model.parameters() if p.requires_grad))
+        )
+        return float(val_loss.min())
+
+    return objective
+
+
+def run_hpo(
+    config: dict[str, Any] | None = None,
+    hpo: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Etapa 0: optimización de hiperparámetros de la LSTM (Optuna).
+
+    Con ``hpo["run"] = True`` corre (o reanuda) el estudio; con ``False`` solo
+    lo carga si ya existe en disco.  Todo se decide en **validación**: el
+    objetivo es la mejor pérdida LINEX de validación del trial.
+
+    Nota: con distinto ``lookback`` las secuencias de validación pierden
+    ``lookback`` filas iniciales, así que los conjuntos de validación difieren
+    en a lo sumo ``max(lookback)`` observaciones entre trials.
+
+    Returns
+    -------
+    dict[str, Any]
+        ``study``, ``trials`` (todos), ``best`` (parámetros para
+        :data:`CONFIG`, incluye los ``overrides``) y ``best_value``; vacíos si
+        no hay estudio.
+    """
+    import optuna
+
+    cfg = _merge_config(config)
+    hpo = {**HPO, **(hpo or {})}
+    storage_dir = HPO_DIR / hpo_fingerprint(cfg, hpo)
+    db = storage_dir / "hpo.db"
+    storage = f"sqlite:///{db}"
+    name = f"lstm_vol_H{cfg['forecast_horizon']}"
+    empty = {"study": None, "trials": pd.DataFrame(), "best": {}, "best_value": None}
+
+    if hpo["run"]:
+        storage_dir.mkdir(parents=True, exist_ok=True)
+        study = optuna.create_study(
+            storage=storage,
+            study_name=name,
+            direction="minimize",
+            sampler=optuna.samplers.TPESampler(seed=SEED),
+            pruner=optuna.pruners.MedianPruner(n_startup_trials=5, n_warmup_steps=10),
+            load_if_exists=True,
+        )
+        done = sum(
+            t.state in (optuna.trial.TrialState.COMPLETE, optuna.trial.TrialState.PRUNED)
+            for t in study.trials
+        )
+        remaining = max(0, int(hpo["n_trials"]) - done)
+        print(f"\n[HPO] {done} trials previos, {remaining} por correr.")
+        if remaining:
+            study.optimize(
+                _hpo_objective(cfg, hpo, storage_dir),
+                n_trials=remaining,
+                gc_after_trial=True,
+            )
+    elif db.exists() and name in set(optuna.study.get_all_study_names(storage)):
+        study = optuna.load_study(study_name=name, storage=storage)
+        print(f"[HPO] Estudio cargado de {db}.")
+    else:
+        print(f"[HPO] No hay estudio en {storage_dir}; se usa CONFIG tal cual.")
+        return empty
+
+    trials = study.trials_dataframe()
+    trials.to_csv(storage_dir / "hpo_trials.csv", index=False)
+    if not study.get_trials(states=(optuna.trial.TrialState.COMPLETE,)):
+        print("[HPO] Ningún trial completo todavía; se usa CONFIG tal cual.")
+        return {**empty, "study": study, "trials": trials}
+
+    best = {**hpo["overrides"], **study.best_trial.params}
+    print(f"\n[HPO] Mejor trial (LINEX de validación = {study.best_value:.5f}):")
+    print(f"  Parámetros elegidos: {best}")
+    print(f"  Atributos: {study.best_trial.user_attrs}")
+    return {"study": study, "trials": trials, "best": best, "best_value": study.best_value}
 
 
 # %%
@@ -208,7 +399,10 @@ def prepare_data(config: dict[str, Any] | None = None) -> dict[str, Any]:
 
     # --- Descarga de datos ---
     print(f"\n[DATOS] Descargando {cfg['ticker']} desde {cfg['start_date']}...")
-    raw = download_ohlcv(cfg["ticker"], start=cfg["start_date"])
+    key = (cfg["ticker"], cfg["start_date"])
+    if key not in _RAW_CACHE:
+        _RAW_CACHE[key] = download_ohlcv(cfg["ticker"], start=cfg["start_date"])
+    raw = _RAW_CACHE[key]
     n_extreme = count_extreme_moves(raw)
     if n_extreme:
         print(f"  INFO: {n_extreme} movimientos diarios > 15% detectados (retenidos).")
@@ -923,14 +1117,26 @@ def run_controls(
 # descargar los datos.
 
 # %%
+# ### Etapa 0: optimización de hiperparámetros
+#
+# ``HPO["run"] = True`` corre (o reanuda) el estudio; con ``False`` se carga el
+# que exista y, si no hay ninguno, se usa :data:`CONFIG` tal cual.
+# ``BEST_CONFIG`` es la configuración con la que corren las etapas siguientes.
+
+if __name__ == "__main__":
+    hpo_result = run_hpo(CONFIG, HPO)
+    BEST_CONFIG = {**CONFIG, **hpo_result["best"]}
+
+
+# %%
 # ### Etapas 1-2: datos y entrenamiento
 #
 # Descarga los datos, entrena la LSTM una sola vez y escribe
 # ``inference.pkl`` con las predicciones crudas (log, sin suavizar).
 
 if __name__ == "__main__":
-    prepared = prepare_data(CONFIG)
-    trained = train_and_infer(CONFIG, prepared)
+    prepared = prepare_data(BEST_CONFIG)
+    trained = train_and_infer(BEST_CONFIG, prepared)
 
 
 # %%
@@ -940,14 +1146,14 @@ if __name__ == "__main__":
 # siguientes) actualiza métricas y figuras sin reentrenar.
 
 if __name__ == "__main__":
-    smoothed = smooth_predictions(CONFIG)
+    smoothed = smooth_predictions(BEST_CONFIG)
 
 
 # %%
 # ### Etapa 4: métricas
 
 if __name__ == "__main__":
-    metrics = compute_metrics(CONFIG, smoothed)
+    metrics = compute_metrics(BEST_CONFIG, smoothed)
 
 
 # %%
@@ -957,7 +1163,7 @@ if __name__ == "__main__":
 # backtest sin reentrenar ni re-metricar.
 
 if __name__ == "__main__":
-    backtest = run_backtest_and_strategies(CONFIG, smoothed)
+    backtest = run_backtest_and_strategies(BEST_CONFIG, smoothed)
 
 
 # %%
@@ -968,7 +1174,7 @@ if __name__ == "__main__":
 # alternativos.  No reentrena la LSTM.
 
 if __name__ == "__main__":
-    controls = run_controls(CONFIG)
+    controls = run_controls(BEST_CONFIG)
 
 
 # %%
@@ -1289,7 +1495,8 @@ if __name__ == "__main__":
     from thesis.results import publish
 
     _payload = {
-        "config": CONFIG,
+        "config": BEST_CONFIG,
+        "best_params": hpo_result["best"],
         "metrics": {
             "LSTM": metrics["lstm"],
             "HAR-RV (Baseline)": metrics["har"],
