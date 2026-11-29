@@ -1,29 +1,73 @@
-# Modelado de Dinámica del Mercado de Valores
+# Stochastic Dynamics and Predictability of Financial Assets
 
-Repositorio de la tesis sobre modelado de la dinámica del mercado de valores.
-Incluye análisis de predictibilidad de características, estrategias de par trading
-basadas en cointegración e Información Mutua, y simulaciones de procesos
-estocásticos.
+Code for my undergraduate thesis in Physics (*Tesis de Licenciatura en Física*,
+original title: *Dinámica estocástica y predictibilidad de activos
+financieros*), Instituto Balseiro, Argentina. Advisor: Dr. Sebastián Bouzat.
 
----
+The thesis asks which statistical regularities in prices, returns and
+volatility have predictive power, and whether they translate into investment
+strategies that hold up out of sample once risk is taken into account. It uses
+the SPY ETF as a proxy for the S&P 500, constituents of the index for pairs
+analysis, and Bitcoin as a descriptive contrast.
 
-## Instalación
+## Main findings
 
-El proyecto usa Python 3.10+ y se gestiona con `uv`.
+- **Direction is barely predictable.** Daily noise dominates the drift, and
+  momentum and volatility predictors show weak correlations with future
+  returns, with confidence intervals that include zero.
+- **Magnitude is partly predictable.** An LSTM forecasts realized volatility
+  better than the HAR-RV benchmark, with the difference tested via
+  Diebold–Mariano.
+- **Strategies trade return for risk.** Trend-following, volatility targeting
+  and cointegration-based pairs trading lower volatility and drawdowns, but
+  do not beat buy-and-hold on return over the periods studied.
 
-```bash
-# Clonar el repositorio
-git clone <url-del-repositorio>
-cd thesis
+## Repository layout
 
-# Crear entorno virtual e instalar dependencias
-uv sync
-
-# Activar el entorno
-source .venv/bin/activate
+```text
+src/thesis/          Shared Python package
+  market_data.py       Cached price downloads (yfinance)
+  timeseries.py        Log returns and rolling windows
+  characterization.py  Stylized facts: heavy tails, autocorrelations, bootstrap bands
+  correlation.py       Correlation estimators
+  features.py          Predictors and targets
+  gbm.py               Geometric Brownian motion
+  orderbook.py         Limit order book simulation
+  volatility*.py       Volatility features, intraday bars, LSTM / HAR-RV models,
+                       hyperparameter search (Optuna) and evaluation
+  event_labeling.py    Triple-barrier labeling
+  backtest_diagnostics.py  Strategy backtests and risk metrics
+  pair_trading.py      Spread, Ornstein–Uhlenbeck fit, mutual information, clustering
+  portfolio.py         Long-only portfolio construction
+  btc.py               Bitcoin power-law regression and cycles
+  plotting.py, palette.py  Shared figure style
+  results*.py          Bookkeeping of the numbers reported in the thesis
+notebooks/           Analyses, one folder per chapter (Jupytext .py notebooks)
+  spy/                 SPY characterization, sector composition, order book, GBM
+  feature_analysis/    Predictability of momentum, volatility and moving-average features
+  volatility/          Volatility forecasting with LSTM vs. HAR-RV
+  trend_following_strategy/  Momentum and volatility-adjusted strategies
+  pair_trading/        Pair selection (Pearson, mutual information), OU spread, trading
+  portfolio/           1/N, inverse-volatility and HRP portfolios
+  btc/                 Bitcoin power law and market cycles
+tests/               pytest suite
+scripts/             Command-line helpers
 ```
 
-Si no usas `uv`, también puedes instalar con `pip`:
+Each notebook folder has its own README describing the analysis (in Spanish).
+
+## Installation
+
+Requires Python 3.10+ and [uv](https://docs.astral.sh/uv/).
+
+```bash
+git clone https://github.com/MigueJuri/financial-predictability-thesis.git
+cd financial-predictability-thesis
+uv sync
+```
+
+PyTorch is installed from the CPU wheel index, so no CUDA dependencies are
+downloaded. Without uv:
 
 ```bash
 python -m venv .venv
@@ -31,119 +75,33 @@ source .venv/bin/activate
 pip install -e ".[dev]"
 ```
 
----
+## Usage
 
-## Estructura
-
-```text
-.
-├── src/thesis/                  # Paquete Python compartido
-│   ├── config.py                # Constantes globales y estilo
-│   ├── market_data.py           # Descarga cacheada de precios
-│   ├── timeseries.py            # Retornos y ventanas móviles
-│   ├── correlation.py           # Estimadores de correlación
-│   ├── features.py              # Características y targets
-│   ├── event_labeling.py        # Triple barrera
-│   ├── pair_trading.py          # Spread, OU, MI y clustering
-│   ├── portfolio.py             # Pesos long-only, backtest y métricas
-│   ├── volatility.py            # Features y target de volatilidad
-│   ├── volatility_intraday.py   # Features y target de volatilidad intradía
-│   ├── volatility_models.py     # LSTM, HAR-RV y entrenamiento
-│   ├── volatility_evaluation.py # Métricas y backtest de volatilidad
-│   ├── btc.py                   # OHLCV de BTC, power-law y ciclos
-│   ├── characterization.py      # Momentos, ACF, EWMA y bootstrap del SPY
-│   ├── gbm.py                   # MLE, bandas y densidad del GBM
-│   ├── sector_composition.py    # Pesos sectoriales del S&P 500 y entropía
-│   ├── palette.py               # Paleta de colores y mapas de color de la tesis
-│   └── plotting.py              # Visualizaciones reutilizables
-│
-├── tests/                       # Tests del paquete
-│   └── test_pair_trading.py     # Tests de pair_trading
-│
-├── notebooks/
-│   ├── btc/                     # Análisis de BTC (power-law y ciclos)
-│   ├── feature_analysis/        # Análisis de predictibilidad
-│   ├── pair_trading/            # Selección de pares, OU y trading
-│   ├── portfolio/               # 1/N, 1/σ, 1/σ² con EWMA y HAR-RV
-│   ├── spy/                     # Caracterización, sectores, LOB y GBM del SPY
-│   ├── trend_following_strategy/# Estrategia de momentum
-│   └── volatility/              # Predicción de volatilidad con LSTM
-│
-├── data/                        # Caché local de precios (no en Git)
-├── outputs/                     # Resultados y figuras (no en Git)
-├── README.md
-├── pyproject.toml
-└── uv.lock
-```
-
----
-
-## Tests
-
-Ejecutar la batería completa con `pytest`:
+Notebooks are stored as Jupytext percent-format `.py` files. They can be run
+cell by cell in an editor, or converted to `.ipynb`:
 
 ```bash
-uv run pytest
+uv run jupytext --to notebook notebooks/volatility/Volatilidad_LSTM.py
 ```
 
-Para ver la salida detallada:
+## Data
+
+- Daily prices are downloaded with `yfinance` and cached in `data/`, which is
+  not tracked.
+- Intraday bars come from the Alpaca API. They require the `ALPACA_API_KEY`
+  and `ALPACA_SECRET_KEY` environment variables, for example in a `.env`
+  file, which is not tracked.
+- Defaults (tickers, dates, random seed) live in `src/thesis/config.py`.
+
+## Tests and linting
 
 ```bash
-uv run pytest -v
-```
-
-Para una sola función de test:
-
-```bash
-uv run pytest tests/test_pair_trading.py::test_dataclass_declara_campos -v
-```
-
-Los tests de integración requieren red y datos reales, por lo que están
-marcados con `integration` y se omiten por defecto.  Para ejecutarlos:
-
-```bash
-uv run pytest -m integration -v
-```
-
----
-
-## Linting
-
-El proyecto usa `ruff` para formateo y análisis estático:
-
-```bash
+uv run pytest                    # offline tests on synthetic data
+uv run pytest -m integration     # tests that need network access and real data
 uv run ruff check src tests
 uv run ruff format --check src tests
 ```
 
-Para aplicar el formateo automáticamente:
+## License
 
-```bash
-uv run ruff format src tests
-```
-
----
-
-## Reproducibilidad
-
-- Las fechas por defecto y el ticker principal están en
-  `src/thesis/config.py`.
-- Los precios descargados se cachean localmente en `data/` (ignorado por Git).
-- Las matrices de Información Mutua KSG se cachean en
-  `data/pair_trading/mi/ksg/`.
-- La semilla aleatoria por defecto es `SEED=42`.
-- Los cuadernos de Jupytext pueden ejecutarse celda a celda o convertirse a
-  notebooks con `jupytext`.
-
----
-
-## Notas
-
-- Los tests por defecto no requieren conexión a red: usan datos sintéticos
-  generados en memoria.  Los de integración sí la requieren y se ejecutan
-  con `pytest -m integration`.
-- `torch` se resuelve desde el índice de wheels CPU de PyTorch
-  (`download.pytorch.org/whl/cpu`), evitando descargar las dependencias
-  CUDA (~3 GB) innecesarias para este proyecto.
-- El directorio `data/` y los artefactos generados no deben subirse al
-  repositorio; están incluidos en `.gitignore`.
+[MIT](LICENSE)

@@ -1,7 +1,7 @@
 [project]
 name = "tesis"
 version = "0.1.0"
-description = "Modelado de Dinámica del Mercado de Valores"
+description = "Stochastic dynamics and predictability of financial assets (undergraduate thesis code)"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [

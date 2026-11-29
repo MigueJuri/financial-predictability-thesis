@@ -53,7 +53,6 @@ figures/
 *.pkl
 *.pickle
 *.json
-!.claude/settings.json
 *.png
 *.jpg
 *.jpeg
@@ -83,3 +82,15 @@ Thumbs.db
 *.manifest
 *.spec
 pip-wheel-metadata/
+
+# Local tooling (kept on disk, not published)
+CLAUDE.md
+AGENTS.md
+Guide.md
+.claude/
+.opencode/
+opencode.jsonc
+.ignore
+.thesis/
+docs/plans/
+*.code-workspace
