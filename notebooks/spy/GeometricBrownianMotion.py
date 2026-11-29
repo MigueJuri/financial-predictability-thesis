@@ -49,7 +49,7 @@
 # - **celda 1**: `CONFIG`, con **todos** los parámetros del análisis;
 # - **celda 2**: datos (cierre ajustado cacheado + log-retornos + split);
 # - **celda 3**: calibración MLE con *moving block bootstrap*;
-# - **celda 4**: *fan chart* (densidad exacta del GBM);
+# - **celda 4**: *fan chart* (bandas de probabilidad exactas del GBM);
 # - **celda 5**: cobertura empírica de las bandas;
 # - **celda 6**: $\mu$ y $\sigma$ en ventana móvil;
 # - **celda 7**: drift vs. volatilidad (efecto apalancamiento);
@@ -94,14 +94,15 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import matplotlib.colors as mcolors
 import matplotlib.dates as mdates
 from thesis import palette as pal
 import matplotlib.pyplot as plt
 import matplotlib.ticker as mticker
+from matplotlib.legend_handler import HandlerTuple
+from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
 import numpy as np
 import pandas as pd
-from numpy import ma
 from scipy import stats
 
 # --- Ruta del repositorio (permite ejecutar el cuaderno desde cualquier CWD) --
@@ -115,7 +116,6 @@ from thesis.characterization import block_bootstrap_ci
 from thesis.gbm import (
     BAND_LEVELS,
     gbm_coverage,
-    gbm_density_grid,
     gbm_mle_params,
     gbm_quantile_bands,
     rolling_gbm_params,
@@ -149,12 +149,11 @@ CONFIG: dict[str, Any] = {
     "rolling_window": 60,
     # --- Bandas y grilla del fan chart (etapa 4) ---
     "band_levels": (*BAND_LEVELS, 0.005, 0.995),
-    # Cuantil extremo hasta el que se dibuja el cono: 0.005 = banda central del 99 %
-    # (percentiles 0.5 y 99.5).  Debe estar, junto con 1 - cone_tail, en ``band_levels``.
-    "cone_tail": 0.005,
+    # Niveles de las bandas centrales del fan chart; sus cuantiles (1 -+ p) / 2 deben
+    # estar en ``band_levels``.
+    "fan_levels": (0.50, 0.80, 0.95, 0.99),
     # Límites del eje Y (precio, USD): se fijan para que el cono más ancho no alargue la figura.
     "ylim": (19.1, 1876),
-    "n_price_bins": 200,
     # --- Figuras (tamaño: ancho W del estilo de la tesis) ---
     "save_figures": True,
     "show_figure": True,
@@ -235,10 +234,9 @@ for name, val, lo, hi in zip(names, point, ci[0], ci[1]):
 #
 # $$\ln S_t \sim \mathcal{N}\big(\ln S_0 + \tilde\mu\, t,\; \sigma^2 t\big), \qquad t = 0, \Delta t, 2\Delta t,\ldots$$
 #
-# Se grafica la densidad de esa distribución en cada instante como un mapa de calor (*fan chart* o
-# río de probabilidad), enmascarando fuera del intervalo central del 95 %, contra la trayectoria
-# realmente observada.  La densidad es **relativa**: en cada fecha se normaliza por su máximo, de
-# modo que el color muestra la forma de la distribución (más oscuro = más probable).
+# Se grafican las bandas centrales del 50, 80, 95 y 99 % de esa distribución en cada instante
+# (*fan chart*), en tonos de un mismo azul que se oscurecen hacia el centro, contra la
+# trayectoria realmente observada.  Los límites del eje Y se fijan en ``CONFIG["ylim"]``.
 
 # %%
 dt = 1.0 / CONFIG["trading_days"]
@@ -254,73 +252,38 @@ bands = gbm_quantile_bands(
 )
 median_path = bands[0.50]
 
-log_grid, density = gbm_density_grid(
-    S0,
-    drift_geo,
-    sigma_est,
-    t_grid,
-    n_bins=CONFIG["n_price_bins"],
-    normalize="time",
-    tail=CONFIG["cone_tail"],
-)
-
-# Enmascara fuera de la banda central del 99 % (percentiles 0.5 y 99.5).
-tail = CONFIG["cone_tail"]
-outside_cone = (log_grid[:, None] < np.log(bands[tail])[None, :]) | (
-    log_grid[:, None] > np.log(bands[1.0 - tail])[None, :]
-)
-# Con normalize="time" la densidad relativa en el borde es la misma en todas las fechas,
-# exp(-z²/2) con z el cuantil extremo.  Se resta y se reescala para que valga exactamente
-# 0 en el contorno del cono (que así se funde con el fondo, sin escalón) y 1 en la moda.
-_edge = float(np.exp(-0.5 * stats.norm.ppf(1.0 - tail) ** 2))
-density = np.clip((density - _edge) / (1.0 - _edge), 0.0, 1.0)
-density_masked = ma.masked_where(outside_cone, density)
-
-# Tramo claro de la paleta (0.03-0.55); la opacidad crece con la densidad, de modo que
-# los bordes del cono se funden con el fondo.
-_rgba = pal.CMAP_SEQ(np.linspace(0.03, 0.55, 256))
-_rgba[:, 3] = 0.85 * np.clip(np.linspace(0, 1, 256) / 0.25, 0, 1)
-cmap = mcolors.ListedColormap(_rgba)
-cmap.set_bad(alpha=0)
-
 fig_fan, ax = plt.subplots()
-x_dates = mdates.date2num(test_price.index.to_numpy())
-mesh = ax.pcolormesh(
-    x_dates,
-    np.exp(log_grid),
-    density_masked,
-    cmap=cmap,
-    shading="gouraud",
-    vmin=0,
-    vmax=1,
-    rasterized=True,  # el PDF vectorial descarta la opacidad del sombreado gouraud
-    zorder=1,
-)
-fig_fan.colorbar(mesh, ax=ax, label="Densidad relativa al máximo de cada fecha")
+y_top = CONFIG["ylim"][1]
 
-ax.plot(
-    test_price.index,
-    median_path,
-    linestyle="--",
-    linewidth=1,
-    color="#CFE3F5",  # azul muy claro: combina con el cono y se lee sobre su núcleo
-    label="Mediana GBM (post-calibración)",
-    zorder=4,
-)
-ax.plot(
-    price.index,
-    price.values,
-    linewidth=1,
-    color=pal.INK,
-    label=CONFIG["ticker"],
-    zorder=5,
-)
+# Bandas centrales anidadas (de la más ancha a la más angosta): cada nivel p cubre los
+# cuantiles (1 - p) / 2 y (1 + p) / 2; el tono se oscurece hacia el centro.
+fan_levels = sorted(CONFIG["fan_levels"], reverse=True)
+alphas = np.linspace(0.14, 0.62, len(fan_levels))
+edges = {p: (round((1 - p) / 2, 6), round((1 + p) / 2, 6)) for p in fan_levels}
+for p, alpha in zip(fan_levels, alphas):
+    lo, hi = edges[p]
+    ax.fill_between(
+        test_price.index, bands[lo], bands[hi], color=pal.BLUE, alpha=alpha, lw=0, zorder=1
+    )
+
+# Etiqueta de cada banda, centrada (en log) en su franja superior y fuera del eje.
+inner_up = [bands[edges[p][1]][-1] for p in fan_levels[1:]] + [median_path[-1]]
+for p, y_in in zip(fan_levels, inner_up):
+    y_out = min(bands[edges[p][1]][-1], y_top)
+    ax.annotate(
+        rf"{int(round(100 * p))}\,\%",
+        xy=(1.012, np.sqrt(y_in * y_out)),
+        xycoords=("axes fraction", "data"),
+        va="center",
+        ha="left",
+        color=pal.BLUE_DARK,
+        annotation_clip=False,
+    )
+
+ax.plot(test_price.index, median_path, ls="--", lw=1, color="white", zorder=4)
+ax.plot(price.index, price.values, lw=1, color=pal.INK, label=CONFIG["ticker"], zorder=5)
 ax.axvline(
-    price.loc[:split_idx].index[-1],
-    color="gray",
-    lw=0.8,
-    ls=":",
-    label="Fin de entrenamiento",
+    price.loc[:split_idx].index[-1], color="gray", lw=0.8, ls=":", label="Fin de entrenamiento"
 )
 
 ax.set_yscale("log")
@@ -332,7 +295,16 @@ ax.set_xlim(price.index[0], price.index[-1])
 ax.set_ylim(*CONFIG["ylim"])
 ax.set_ylabel("Precio (USD, log)")
 ax.set_xlabel("Fecha")
-ax.legend(loc="upper left")
+
+# La mediana es blanca: en la leyenda se dibuja sobre un parche azul para que se vea.
+handles, labels = ax.get_legend_handles_labels()
+median_handle = (
+    Patch(facecolor=pal.BLUE, alpha=alphas[-1], lw=0),  # fondo azul bajo la línea blanca
+    Line2D([], [], color="white", ls="--", lw=1),
+)
+handles.insert(0, median_handle)
+labels.insert(0, "Mediana GBM (post-calibración)")
+ax.legend(handles, labels, loc="upper left", handler_map={tuple: HandlerTuple(ndivide=1, pad=0)})
 
 if CONFIG["save_figures"]:
     fig_fan.savefig(
