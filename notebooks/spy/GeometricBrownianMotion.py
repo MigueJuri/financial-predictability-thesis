@@ -264,7 +264,8 @@ outside_95 = (log_grid[:, None] < np.log(bands[0.025])[None, :]) | (
 )
 density_masked = ma.masked_where(outside_95, density)
 
-cmap = mcolors.ListedColormap(pal.CMAP_SEQ(np.linspace(0, 1, 256)))
+# Tramo claro de la paleta (0.03-0.55): el cono no debe competir con la línea de precio.
+cmap = mcolors.ListedColormap(pal.CMAP_SEQ(np.linspace(0.03, 0.55, 256)))
 cmap.set_bad(alpha=0)
 
 fig_fan, ax = plt.subplots()
@@ -275,6 +276,7 @@ mesh = ax.pcolormesh(
     density_masked,
     cmap=cmap,
     shading="gouraud",
+    alpha=0.85,
     zorder=1,
 )
 fig_fan.colorbar(mesh, ax=ax, label="Densidad relativa al máximo de cada fecha")
@@ -287,6 +289,13 @@ ax.plot(
     color=pal.ROSE,
     label="Mediana GBM (post-calibración)",
     zorder=4,
+)
+ax.plot(  # halo blanco bajo el precio para separarlo del cono
+    price.index,
+    price.values,
+    linewidth=2.4,
+    color="white",
+    zorder=4.5,
 )
 ax.plot(
     price.index,
