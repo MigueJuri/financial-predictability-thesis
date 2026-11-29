@@ -153,7 +153,7 @@ CONFIG: dict[str, Any] = {
     # Compresión log de las 13 features originales positivas (RV, Parkinson,
     # GK, volumen relativo, rango...).  False = escala original.  Las
     # ampliadas positivas van siempre en log.
-    "log_features": False,
+    "log_features": True,
     # Divisiones temporales (por sesión, inclusive)
     "train_end": "2020-12-31",
     "val_end": "2022-12-31",
@@ -209,7 +209,11 @@ HPO: dict[str, Any] = {
     "run": True,
     # Trials totales del estudio (los ya terminados no se repiten).
     "n_trials": 40,
-    "space": copy.deepcopy(DEFAULT_SPACE),
+    # Tasa de aprendizaje en [1e-5, 3e-4]: con el rango por defecto
+    # ([1e-4, 3e-3]) la validación tocaba su mínimo en la época 1-2 y luego
+    # sobreajustaba; con una tasa ~10 veces menor el mínimo llega entre las
+    # épocas 8 y 34 y la validación queda plana.
+    "space": {**copy.deepcopy(DEFAULT_SPACE), "lr": (1e-5, 3e-4)},
     # Tope de barras por secuencia (lookback_days · barras por sesión).
     "max_seq_len": 260,
     # Entrenamiento más corto durante la búsqueda; el modelo final usa los
@@ -926,8 +930,17 @@ def run_experiment(config: dict[str, Any] | None = None) -> dict[str, Any]:
 # corren las etapas siguientes.
 
 if __name__ == "__main__":
-    hpo_result = run_hpo(CONFIG, HPO)
-    BEST_CONFIG = {**CONFIG, **hpo_result["best"]}
+    # Hiperparámetros fijados a mano (sin Optuna).  Lo no listado sale de CONFIG.
+    MANUAL: dict[str, Any] = {
+        "bar_minutes": 130,
+        "lookback_days": 1,
+        "hidden": 12,
+        "dropout": 0.2,
+        "lr": 1e-4,
+        "batch_size": 16,
+    }
+    hpo_result = _empty_hpo()  # las celdas de figuras/exportación lo esperan
+    BEST_CONFIG = {**CONFIG, **MANUAL}
 
 # %%
 # ### Etapas 1-2: datos y entrenamiento
