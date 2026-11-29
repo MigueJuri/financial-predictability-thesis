@@ -91,8 +91,10 @@ from thesis.volatility_evaluation import (
 from thesis.volatility_models import (
     HARRVModel,
     LinearLagModel,
+    QLIKELoss,
     VolatilityLSTM,
     set_volatility_seed,
+    sigma_from_standardized,
     train_lstm,
 )
 
@@ -110,7 +112,6 @@ CONFIG: dict[str, Any] = {
     "lookback": 5,
     "forecast_horizon": 5,
     "smoothing_window": 1,
-    "linex_b": 0.8,
     "features": [
         "rv_daily",
         "rv_weekly",
@@ -156,7 +157,7 @@ CONFIG: dict[str, Any] = {
 
 #: Optimización de hiperparámetros (etapa 0, Optuna), misma estrategia que
 #: ``Volatilidad_LSTM_Alpaca.py``: TPE + ``MedianPruner``, estudio reanudable en
-#: SQLite y objetivo = mejor pérdida LINEX de **validación** (el test no
+#: SQLite y objetivo = mejor pérdida QLIKE de **validación** (el test no
 #: interviene).  Es cara: ``run=False`` solo carga el estudio guardado.
 HPO: dict[str, Any] = {
     "run": True,
@@ -183,7 +184,6 @@ _HPO_KEYS: tuple[str, ...] = (
     "train_end",
     "val_end",
     "forecast_horizon",
-    "linex_b",
     "features",
     "grad_clip",
 )
@@ -224,6 +224,12 @@ def hpo_fingerprint(cfg: dict[str, Any], hpo: dict[str, Any]) -> str:
     payload = {**fixed, **hpo["overrides"], "space": hpo["space"], "seed": SEED}
     text = json.dumps(payload, sort_keys=True, default=str)
     return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def _qlike(prepared: dict[str, Any]) -> QLIKELoss:
+    """QLIKE sobre la volatilidad, con la media/desviación del σ de train."""
+    sc = prepared["y_scaler"]
+    return QLIKELoss(sc.mean_[0], sc.scale_[0])
 
 
 def _suggest(trial: Any, space: dict[str, Any]) -> dict[str, Any]:
@@ -267,7 +273,8 @@ def _hpo_objective(cfg: dict[str, Any], hpo: dict[str, Any], storage_dir: Path):
         with contextlib.redirect_stdout(io.StringIO()):
             history = train_lstm(
                 model, prep["train_loader"], prep["X_vl_t"], prep["y_vl_t"],
-                tcfg, device, epoch_callback=report, verbose=False,
+                tcfg, device, criterion=_qlike(prep),
+                epoch_callback=report, verbose=False,
             )
         val_loss = np.asarray(history["val_loss"])
         trial.set_user_attr("best_epoch", int(np.argmin(val_loss)) + 1)
@@ -288,7 +295,7 @@ def run_hpo(
 
     Con ``hpo["run"] = True`` corre (o reanuda) el estudio; con ``False`` solo
     lo carga si ya existe en disco.  Todo se decide en **validación**: el
-    objetivo es la mejor pérdida LINEX de validación del trial.
+    objetivo es la mejor pérdida QLIKE de validación del trial (en volatilidad).
 
     Nota: con distinto ``lookback`` las secuencias de validación pierden
     ``lookback`` filas iniciales, así que los conjuntos de validación difieren
@@ -347,7 +354,7 @@ def run_hpo(
         return {**empty, "study": study, "trials": trials}
 
     best = {**hpo["overrides"], **study.best_trial.params}
-    print(f"\n[HPO] Mejor trial (LINEX de validación = {study.best_value:.5f}):")
+    print(f"\n[HPO] Mejor trial (QLIKE de validación = {study.best_value:.5f}):")
     print(f"  Parámetros elegidos: {best}")
     print(f"  Atributos: {study.best_trial.user_attrs}")
     return {"study": study, "trials": trials, "best": best, "best_value": study.best_value}
@@ -438,7 +445,12 @@ def prepare_data(config: dict[str, Any] | None = None) -> dict[str, Any]:
     print(f"  Test:  {test_df.index[0].date()} → {test_df.index[-1].date()}")
 
     # --- Escalado ---
-    scaled = scale_splits(X_tr, X_vl, X_te, y_tr, y_vl, y_te)
+    # La red predice la **volatilidad** (σ anualizada), no su log: el target
+    # estandarizado es σ = exp(target_log_vol).  ``y_*`` (log) se conservan
+    # para el HAR-RV, que se estima en log, y para el cálculo de σ̄.
+    scaled = scale_splits(
+        X_tr, X_vl, X_te, np.exp(y_tr), np.exp(y_vl), np.exp(y_te)
+    )
     X_tr_s, X_vl_s, X_te_s = scaled["X_train"], scaled["X_val"], scaled["X_test"]
     y_tr_s, y_vl_s, y_te_s = scaled["y_train"], scaled["y_val"], scaled["y_test"]
     X_scaler = scaled["X_scaler"]
@@ -581,6 +593,7 @@ def train_and_infer(
         prepared["y_vl_t"],
         cfg,
         device,
+        criterion=_qlike(prepared),
     )
 
     # --- Predicciones en test ---
@@ -594,12 +607,15 @@ def train_and_infer(
     n_eval = min(len(yte_seq), len(y_pred_lstm), len(y_pred_har_te))
 
     y_scaler = prepared["y_scaler"]
-    y_true_log = y_scaler.inverse_transform(
-        prepared["y_te_s"][LB : LB + n_eval].reshape(-1, 1)
-    ).ravel()
-    y_lstm_log = y_scaler.inverse_transform(
-        y_pred_lstm[:n_eval].reshape(-1, 1)
-    ).flatten()
+    y_true_log = prepared["y_te"][LB : LB + n_eval].astype(np.float64)
+    # La red devuelve σ estandarizado → σ̂ > 0 → log (formato de inference.pkl).
+    y_lstm_log = np.log(
+        sigma_from_standardized(
+            y_pred_lstm[:n_eval].astype(np.float64),
+            y_scaler.mean_[0],
+            y_scaler.scale_[0],
+        )
+    )
     y_har_log = y_pred_har_te[:n_eval]
 
     # sigma_bar: mediana del TRAIN en espacio sigma (evita look-ahead).
@@ -1014,7 +1030,8 @@ def run_controls(
     n = len(art["y_true_log"])
     lin = LinearLagModel().fit(prepared["Xtr_seq"], prepared["ytr_seq"])
     p_s = lin.predict(prepared["Xte_seq"])[:n]
-    y_lin_log = prepared["y_scaler"].inverse_transform(p_s.reshape(-1, 1)).ravel()
+    sc = prepared["y_scaler"]  # σ estandarizado → σ (positiva)
+    y_lin_log = np.log(sigma_from_standardized(p_s.astype(np.float64), sc.mean_[0], sc.scale_[0]))
 
     y_true = np.exp(art["y_true_log"])
     preds = {
@@ -1250,7 +1267,7 @@ if __name__ == "__main__":
     ax.plot(history["train_loss"], color="C0", lw=1.2, label="Entrenamiento")
     ax.plot(history["val_loss"], color="C1", lw=1.2, label="Validación")
     ax.set_xlabel("Época")
-    ax.set_ylabel(r"$\ell_{\text{LINEX}}$")
+    ax.set_ylabel(r"$\ell_{\text{QLIKE}}$")
     # ax.set_title("Pérdida de entrenamiento")
     ax.legend()
     fig.savefig(PLOT_PATHS["loss"])

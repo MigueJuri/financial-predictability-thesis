@@ -145,3 +145,20 @@ def test_train_lstm_smoke(tmp_path) -> None:
     assert len(history["train_loss"]) <= config["max_epochs"]
     assert len(history["train_loss"]) >= config["min_epochs"]
     assert (tmp_path / "model.pt").exists()
+
+
+def test_qlike_loss_on_volatility():
+    import numpy as np
+    import torch
+    from thesis.volatility_models import QLIKELoss
+
+    mu, sd = 0.2, 0.1
+    y_s = torch.tensor([0.5, -1.0, 0.2])
+    p_s = torch.tensor([0.1, -0.4, 0.9])
+    sigma = mu + sd * y_s
+    sigma_hat = mu + sd * p_s
+    ratio = (sigma / sigma_hat) ** 2
+    expected = torch.mean(ratio - torch.log(ratio) - 1.0)
+    got = QLIKELoss(mu, sd)(p_s, y_s)
+    assert np.isclose(got.item(), expected.item(), rtol=1e-2)
+    assert QLIKELoss(mu, sd)(y_s, y_s).item() < 1e-6
