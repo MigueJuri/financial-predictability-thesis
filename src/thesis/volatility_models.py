@@ -288,50 +288,6 @@ class ExponentialAsymmetricLoss(nn.Module):
         return torch.mean(torch.exp(self.b * e) - (self.b * e) - 1.0)
 
 
-#: Nitidez de la softplus que mantiene positiva la volatilidad predicha.
-SIGMA_SOFTPLUS_BETA: float = 100.0
-
-
-def sigma_from_standardized(pred_s: Any, mean: float, scale: float) -> Any:
-    """Salida estandarizada de la red → volatilidad anualizada positiva.
-
-    ``sigma_hat = softplus(mean + scale * pred_s)`` con ``beta =``
-    :data:`SIGMA_SOFTPLUS_BETA`; para volatilidades de interés (>~0.05) es
-    prácticamente la identidad y solo garantiza ``sigma_hat > 0``.
-    Acepta ``torch.Tensor`` o ``numpy.ndarray``.
-    """
-    z = mean + scale * pred_s
-    if isinstance(z, torch.Tensor):
-        return torch.nn.functional.softplus(z, beta=SIGMA_SOFTPLUS_BETA)
-    return np.logaddexp(0.0, SIGMA_SOFTPLUS_BETA * z) / SIGMA_SOFTPLUS_BETA
-
-
-class QLIKELoss(nn.Module):
-    """Pérdida QLIKE sobre la volatilidad (no su logaritmo).
-
-    Con ``sigma`` la volatilidad realizada y ``sigma_hat`` el pronóstico,
-
-        ``L = (sigma/sigma_hat)^2 - 2 ln(sigma/sigma_hat) - 1``,
-
-    que es QLIKE sobre la varianza.  La red trabaja con ``sigma``
-    estandarizado (media ``mean`` y desviación ``scale`` del train); aquí se
-    de-estandariza el target y el pronóstico (:func:`sigma_from_standardized`)
-    y la pérdida se evalúa en unidades de volatilidad anualizada.  Penaliza
-    más la subestimación que la sobreestimación.
-    """
-
-    def __init__(self, mean: float, scale: float):
-        super().__init__()
-        self.mean = float(mean)
-        self.scale = float(scale)
-
-    def forward(self, y_hat: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
-        sigma = (self.mean + self.scale * y).clamp_min(1e-6)
-        sigma_hat = sigma_from_standardized(y_hat, self.mean, self.scale)
-        r = (sigma / sigma_hat) ** 2
-        return torch.mean(r - torch.log(r) - 1.0)
-
-
 def train_lstm(
     model: VolatilityLSTM,
     train_loader: DataLoader,

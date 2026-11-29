@@ -94,18 +94,25 @@ fast_price = np.exp(fast_log)
 slow_price = np.exp(slow_log)
 
 fig, ax = plt.subplots()
-ax.plot(close.index, close, label='Precio', color=pal.BLUE, lw=0.8, alpha=0.7)
-ax.plot(fast_price.index, fast_price, label=f'EWMA corta ({FAST_SPAN})', color=pal.ROSE, lw=1)
-ax.plot(slow_price.index, slow_price, label=f'EWMA larga ({SLOW_SPAN})', color=pal.GREEN, lw=1.2, alpha=0.9)
+# Precio de fondo (gris); las medias y las señales usan colores distintos
+# para que ningún color signifique dos cosas a la vez.
+ax.plot(close.index, close, label='Precio', color=pal.GREY, lw=0.7)
+ax.plot(fast_price.index, fast_price, label=f'EMA corta ({FAST_SPAN} días)', color=pal.BLUE, lw=1.2)
+ax.plot(slow_price.index, slow_price, label=f'EMA larga ({SLOW_SPAN} días)', color=pal.PURPLE, lw=1.4)
 
 bull = events_cross[events_cross['side'] ==  1]
 bear = events_cross[events_cross['side'] == -1]
-ax.scatter(bull.index, close.loc[bull.index], marker='^', color=pal.GREEN, s=30, zorder=5, label='Señal de compra')
-ax.scatter(bear.index, close.loc[bear.index], marker='v', color=pal.ROSE,       s=30, zorder=5, label='Señal de venta')
+ax.scatter(bull.index, close.loc[bull.index], marker='^', color=pal.GREEN, s=36,
+           edgecolors='white', linewidths=0.5, zorder=5, label='Señal de compra')
+ax.scatter(bear.index, close.loc[bear.index], marker='v', color=pal.ROSE, s=36,
+           edgecolors='white', linewidths=0.5, zorder=5, label='Señal de venta')
 
-# ax.set_title('EWMA Crossover Events on Log-Price (log scale)')
-ax.set_ylabel('Price (USD, escala log)')
+ax.set_ylabel('Precio (USD, escala log)')
 ax.set_yscale('log')
+ax.set_yticks([30, 50, 100, 200, 400, 600])
+ax.yaxis.set_major_formatter(plt.ScalarFormatter())
+ax.yaxis.set_minor_formatter(plt.NullFormatter())
+ax.grid(axis='x', visible=False)
 ax.legend(loc='upper left')
 fig.savefig(FIG_DIR / "trend_spy_ewma_crossovers.pdf")
 plt.show()
