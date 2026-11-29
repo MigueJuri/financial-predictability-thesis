@@ -148,9 +148,10 @@ CONFIG: dict[str, Any] = {
     # --- Ventana móvil (etapa 6) ---
     "rolling_window": 60,
     # --- Bandas y grilla del fan chart (etapa 4) ---
-    "band_levels": (*BAND_LEVELS, 0.001, 0.999),
-    # Cuantil extremo hasta el que se dibuja el cono (percentil 99.9 %, simétrico).
-    "cone_tail": 0.001,
+    "band_levels": (*BAND_LEVELS, 0.005, 0.995),
+    # Cuantil extremo hasta el que se dibuja el cono: 0.005 = banda central del 99 %
+    # (percentiles 0.5 y 99.5).  Debe estar, junto con 1 - cone_tail, en ``band_levels``.
+    "cone_tail": 0.005,
     # Límites del eje Y (precio, USD): se fijan para que el cono más ancho no alargue la figura.
     "ylim": (19.1, 1876),
     "n_price_bins": 200,
@@ -263,7 +264,7 @@ log_grid, density = gbm_density_grid(
     tail=CONFIG["cone_tail"],
 )
 
-# Enmascara fuera de la banda central del 99.8 % (percentiles 0.1 y 99.9).
+# Enmascara fuera de la banda central del 99 % (percentiles 0.5 y 99.5).
 tail = CONFIG["cone_tail"]
 outside_cone = (log_grid[:, None] < np.log(bands[tail])[None, :]) | (
     log_grid[:, None] > np.log(bands[1.0 - tail])[None, :]
