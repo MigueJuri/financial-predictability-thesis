@@ -268,6 +268,11 @@ tail = CONFIG["cone_tail"]
 outside_cone = (log_grid[:, None] < np.log(bands[tail])[None, :]) | (
     log_grid[:, None] > np.log(bands[1.0 - tail])[None, :]
 )
+# Con normalize="time" la densidad relativa en el borde es la misma en todas las fechas,
+# exp(-z²/2) con z el cuantil extremo.  Se resta y se reescala para que valga exactamente
+# 0 en el contorno del cono (que así se funde con el fondo, sin escalón) y 1 en la moda.
+_edge = float(np.exp(-0.5 * stats.norm.ppf(1.0 - tail) ** 2))
+density = np.clip((density - _edge) / (1.0 - _edge), 0.0, 1.0)
 density_masked = ma.masked_where(outside_cone, density)
 
 # Tramo claro de la paleta (0.03-0.55); la opacidad crece con la densidad, de modo que
@@ -571,3 +576,5 @@ print(summary.to_string(index=False))
 # - Merton, R. C. (1973). *Theory of Rational Option Pricing*. Bell Journal of Economics, 4(1).
 # - Black, F. (1976). *Studies of Stock Price Volatility Changes*. Proceedings of the ASA.
 # - Künsch, H. R. (1989). *The Jackknife and the Bootstrap for General Stationary Observations*. Annals of Statistics, 17(3).
+
+# %%
