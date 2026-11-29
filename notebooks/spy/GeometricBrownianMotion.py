@@ -286,7 +286,7 @@ ax.plot(
     median_path,
     linestyle="--",
     linewidth=1,
-    color="#F6B8C0",  # rosa claro: se lee sobre el azul del cono sin opacar el precio
+    color="#CFE3F5",  # azul muy claro: combina con el cono y se lee sobre su núcleo
     label="Mediana GBM (post-calibración)",
     zorder=4,
 )
