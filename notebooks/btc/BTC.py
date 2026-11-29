@@ -49,7 +49,9 @@ from pathlib import Path
 from typing import Any
 
 from thesis import palette as pal
+import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
+from matplotlib.patches import Rectangle
 import numpy as np
 import pandas as pd
 
@@ -650,8 +652,9 @@ if __name__ == "__main__":
 # Los sectores se extienden hasta pasada la fecha de la predicción del
 # capítulo, que se marca con el rango de precio previsto.  Todo se calcula a
 # partir de los picos destacados en la Etapa 5: la fecha es el último pico más
-# el promedio de las tres últimas distancias entre picos; el extremo inferior
-# es el valor de `Q10` (piso) en esa fecha; el superior, el último pico
+# el promedio de las tres últimas distancias entre picos, con una ventana de
+# ± su desviación estándar; el extremo inferior
+# es el valor de `Q10` (piso) al inicio de la ventana; el superior, el último pico
 # multiplicado por su aumento respecto del pico anterior (el aumento de
 # pico a pico se desacelera, así que el próximo sería menor).  Una
 # línea vertical separa los datos observados de la extrapolación, que es
@@ -671,17 +674,25 @@ if __name__ == "__main__":
     # --- Predicción del próximo máximo, calculada a partir de los picos ---
     peak_dates_sel = peak_sel.index
     peak_closes = peak_sel["close"].to_numpy(dtype=float)
-    mean_gap = float(np.mean(np.diff(peak_dates_sel[-4:]).astype("timedelta64[D]").astype(int)))
+    gaps = np.diff(peak_dates_sel[-4:]).astype("timedelta64[D]").astype(int)
+    mean_gap = float(np.mean(gaps))
+    std_gap = float(np.std(gaps, ddof=1))
     target_date = peak_dates_sel[-1] + pd.Timedelta(days=round(mean_gap))
+    # Ventana de fechas: media ± desviación estándar de la distancia entre picos.
+    target_lo = target_date - pd.Timedelta(days=round(std_gap))
+    target_hi = target_date + pd.Timedelta(days=round(std_gap))
     target_days = int((target_date - pd.Timestamp(BTC_GENESIS)).days)
+    target_days_lo = int((target_lo - pd.Timestamp(BTC_GENESIS)).days)
     last_ratio = peak_closes[-1] / peak_closes[-2]
     p10 = fit[0.10]["params"]
-    t_min = float(10 ** (p10["Intercept"] + p10["log_days"] * np.log10(target_days)))
+    # Piso: Q10 en el extremo temprano de la ventana (el menor de la ventana).
+    t_min = float(10 ** (p10["Intercept"] + p10["log_days"] * np.log10(target_days_lo)))
     t_max = float(last_ratio * peak_closes[-1])
     print(
         f"\nPredicción del próximo máximo: {target_date:%Y-%m-%d} "
-        f"(día {target_days}; distancia media {mean_gap:.0f} días)\n"
-        f"  mínimo (Q10 en esa fecha): {t_min:,.0f} USD\n"
+        f"(día {target_days}; distancia media {mean_gap:.0f} ± {std_gap:.0f} días)\n"
+        f"  ventana de fechas: {target_lo:%Y-%m-%d} a {target_hi:%Y-%m-%d}\n"
+        f"  mínimo (Q10 al inicio de la ventana): {t_min:,.0f} USD\n"
         f"  máximo (último pico x{last_ratio:.2f}): {t_max:,.0f} USD"
     )
 
@@ -690,7 +701,7 @@ if __name__ == "__main__":
     # medio año después de la fecha de la predicción.
     end_days = max(
         last_days + int(pred_cfg["horizon_days"]),
-        target_days + 180,
+        int((target_hi - pd.Timestamp(BTC_GENESIS)).days) + 180,
     )
     start_days = int((cutoff - pd.Timestamp(BTC_GENESIS)).days)
     grid_days = np.arange(start_days, end_days + 1)  # paso entero
@@ -741,21 +752,22 @@ if __name__ == "__main__":
     ax5.axvline(last_date, color="gray", linestyle=":", linewidth=1.2, zorder=2)
 
     # Predicción del próximo máximo (texto del capítulo): rango de precio.
-    ax5.vlines(target_date, t_min, t_max, color="black", linewidth=1.5, zorder=4)
-    ax5.scatter(
-        [target_date, target_date],
-        [t_min, t_max],
-        marker="_",
-        s=120,
-        color="black",
-        linewidths=1.5,
-        zorder=4,
-        label=f"Predicción ({target_date:%m-%Y})",
+    ax5.add_patch(
+        Rectangle(
+            (mdates.date2num(target_lo), t_min),
+            mdates.date2num(target_hi) - mdates.date2num(target_lo),
+            t_max - t_min,
+            facecolor="none",
+            edgecolor="black",
+            linewidth=1.5,
+            zorder=4,
+            label=rf"Predicción ({mean_gap:.0f} $\pm$ {std_gap:.0f} días)",
+        )
     )
     for value in (t_min, t_max):
         ax5.annotate(
             rf"${value / 1e3:.0f}$ mil",
-            xy=(target_date, value),
+            xy=(target_lo, value),
             xytext=(-6, 0),
             textcoords="offset points",
             ha="right",
@@ -831,10 +843,10 @@ if __name__ == "__main__":
 
     p10_rec = recent_fit[0.10]["params"]
     t_min_recent = float(
-        10 ** (p10_rec["Intercept"] + p10_rec["log_days"] * np.log10(target_days))
+        10 ** (p10_rec["Intercept"] + p10_rec["log_days"] * np.log10(target_days_lo))
     )
     print(
-        f"\nPiso alternativo para {target_date:%Y-%m-%d} (día {target_days}):\n"
+        f"\nPiso alternativo para {target_lo:%Y-%m-%d} (día {target_days_lo}):\n"
         f"  Q10 ajuste completo : {t_min:,.0f} USD\n"
         f"  Q10 desde {recent_start:%Y-%m-%d}: {t_min_recent:,.0f} USD "
         f"({t_min_recent / t_min:.2f} veces el piso completo)"
