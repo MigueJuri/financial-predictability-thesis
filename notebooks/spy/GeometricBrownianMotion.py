@@ -286,16 +286,9 @@ ax.plot(
     median_path,
     linestyle="--",
     linewidth=1,
-    color=pal.ROSE,
+    color="#F6B8C0",  # rosa claro: se lee sobre el azul del cono sin opacar el precio
     label="Mediana GBM (post-calibración)",
     zorder=4,
-)
-ax.plot(  # halo blanco bajo el precio para separarlo del cono
-    price.index,
-    price.values,
-    linewidth=2.4,
-    color="white",
-    zorder=4.5,
 )
 ax.plot(
     price.index,
