@@ -126,6 +126,7 @@ def download_ohlcv(
 def compute_volatility_features(
     df: pd.DataFrame,
     bars_per_day: int = 1,
+    log_features: bool = True,
 ) -> pd.DataFrame:
     """Construye características predictoras causales de volatilidad.
 
@@ -143,6 +144,10 @@ def compute_volatility_features(
         Datos OHLCV validados.
     bars_per_day : int
         Barras por sesión de ``df`` (1 para datos diarios).
+    log_features : bool
+        Si es ``False`` no se comprimen en log las columnas de
+        :data:`LOG_COLS` (se dejan en su escala original).  No afecta a
+        ``har_*``, que son log-volatilidades por definición.
 
     Returns
     -------
@@ -212,7 +217,7 @@ def compute_volatility_features(
     feat["mean_ret_5"] = log_ret.rolling(5 * b, min_periods=5 * b).mean()
 
     # Compresión logarítmica de variables estrictamente positivas.
-    for col in LOG_COLS:
+    for col in LOG_COLS if log_features else ():
         if col in feat.columns:
             feat[col] = np.log(feat[col].clip(lower=1e-12))
 

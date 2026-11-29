@@ -319,3 +319,28 @@ def test_linear_lag_model_recupera_coeficientes() -> None:
     y = 0.5 + X.reshape(200, -1) @ w
     pred = LinearLagModel().fit(X, y).predict(X)
     assert np.allclose(pred, y)
+
+
+def test_run_vol_timing_backtest_without_momentum_is_always_long() -> None:
+    """Con ``momentum=False`` la posición es ``clip(σ̄/σ̂, 0, 1) >= 0``."""
+    n = 50
+    ret = np.full(n, -0.001)  # tendencia bajista: con momentum iría corto
+    pred_vol = np.full(n, 0.4)
+    bt = run_vol_timing_backtest(ret, pred_vol, 0.2, cost_bps=0.0, momentum=False)
+    np.testing.assert_allclose(bt["ret_vol"], 0.5 * np.expm1(ret), rtol=1e-6)
+    np.testing.assert_allclose(bt["ret_base"], bt["ret_bh"])
+
+
+def test_run_vol_timing_backtest_accepts_rolling_sigma_bar() -> None:
+    """``sigma_bar`` array: la escala usa la referencia de cada periodo."""
+    n = 6
+    ret = np.full(n, 0.001)
+    pred_vol = np.full(n, 0.4)
+    ref = np.array([0.4, 0.4, 0.2, 0.2, 0.1, 0.1])
+    bt = run_vol_timing_backtest(
+        ret, pred_vol, ref, cost_bps=0.0, momentum=False
+    )
+    expected = np.clip(ref / 0.4, 0.0, 1.0) * np.expm1(ret)
+    np.testing.assert_allclose(bt["ret_vol"], expected, rtol=1e-6)
+    with pytest.raises(ValueError):
+        run_vol_timing_backtest(ret, pred_vol, ref[:3], momentum=False)

@@ -54,8 +54,8 @@ from thesis.volatility_models import (
 #: ``(lo, hi)`` = continuas (``lr`` y ``weight_decay`` en escala log).
 DEFAULT_SPACE: dict[str, Any] = {
     "bar_minutes": [15, 30, 65, 130, 195, 390],
-    "lookback_days": [1, 2, 3, 5, 10],
-    "hidden": [2, 3, 4, 8, 16],
+    "lookback_days": [4, 8, 12, 16],
+    "hidden": [4, 8, 12, 16],
     "dropout": (0.0, 0.4),
     "lr": (1e-4, 3e-3),
     "weight_decay": (1e-6, 1e-3),
@@ -303,6 +303,7 @@ def split_scores(
             ret_warmup=bt["ret_warmup"],
             rf_annual=cfg.get("rf_annual", 0.0),
             rebalance_every=exp["horizon"],
+            momentum=cfg.get("momentum", True),
         )
         out[f"sharpe_{key}"] = res["sharpe_vol"]
         out["sharpe_base"] = res["sharpe_base"]

@@ -149,7 +149,7 @@ print(f"Pearson Correlation: {pearson_corr:.3f}")
 mom_corr_matrix, lookbacks, lookaheads = compute_correlation_matrix(
     log_ret, log_ret,
     max_lookback=2 * TRADING_DAYS, max_lookahead=2 * TRADING_DAYS,
-    steps=100, overlap=True ,
+    steps=300, overlap=True ,
     feature_op="sum", target_op="sum", correlation="pearson",
 )
 fig = plot_correlation_matrix(

@@ -338,6 +338,70 @@ def download_ohlcv_alpaca(
     return raw
 
 
+#: Índices de volatilidad de CBOE (Yahoo Finance) → columnas del frame.
+VIX_TICKERS: dict[str, str] = {"^VIX": "vix", "^VIX9D": "vix9d", "^VIX3M": "vix3m"}
+
+
+def download_vix_term_structure(
+    start: str,
+    end: str | None = None,
+    tickers: dict[str, str] | None = None,
+    cache_dir: Path | None = None,
+    refresh: bool = False,
+) -> pd.DataFrame:
+    """Cierres diarios del VIX y su estructura temporal (Yahoo Finance).
+
+    El cierre del VIX se publica a las 16:15 (hora de Nueva York), después
+    del cierre de la sesión de acciones: quien lo use debe desplazarlo una
+    sesión (ver :func:`thesis.volatility_bars.compute_extended_bar_features`).
+
+    Parameters
+    ----------
+    start, end : str | None
+        Rango de fechas (``end`` exclusivo; ``None`` = hasta hoy).
+    tickers : dict[str, str] | None
+        Símbolo de Yahoo → nombre de columna; por defecto :data:`VIX_TICKERS`.
+    cache_dir : Path | None
+        Directorio de la caché CSV; ``None`` desactiva la caché.
+    refresh : bool
+        Ignora la caché y vuelve a descargar.
+
+    Returns
+    -------
+    pd.DataFrame
+        Una columna por índice (en puntos), indexado por fecha.
+
+    Raises
+    ------
+    ValueError
+        Si Yahoo no devuelve datos para algún índice.
+    """
+    tickers = dict(tickers or VIX_TICKERS)
+    cache = None
+    if cache_dir is not None:
+        tag = "_".join(t.strip("^").lower() for t in tickers)
+        cache = Path(cache_dir) / f"{tag}_1d_{start}_{end or 'latest'}.csv"
+        if cache.exists() and not refresh:
+            return pd.read_csv(cache, index_col=0, parse_dates=True)
+
+    import yfinance as yf
+
+    raw = yf.download(
+        list(tickers), start=start, end=end, auto_adjust=False, progress=False
+    )
+    close = raw["Close"] if isinstance(raw.columns, pd.MultiIndex) else raw[["Close"]]
+    out = close.rename(columns=tickers)[list(tickers.values())]
+    out.columns.name = None
+    out.index = pd.DatetimeIndex(out.index).tz_localize(None).normalize()
+    out = out.sort_index().ffill().dropna()
+    if out.empty:
+        raise ValueError(f"Yahoo no devolvió datos para {list(tickers)}.")
+    if cache is not None:
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        out.to_csv(cache)
+    return out
+
+
 def aggregate_intraday_to_daily(
     df: pd.DataFrame,
     regular_session: bool = True,
@@ -421,6 +485,7 @@ def overwrite_rv_features(
     feat: pd.DataFrame,
     rv: pd.Series,
     bars_per_day: int = 1,
+    log_features: bool = True,
 ) -> pd.DataFrame:
     """Sustituye los componentes HAR de ``feat`` por estimadores de ``rv``.
 
@@ -438,6 +503,8 @@ def overwrite_rv_features(
     bars_per_day : int
         Periodos por sesión: las ventanas de 5 y 22 sesiones se expresan en
         ``5 * bars_per_day`` y ``22 * bars_per_day`` periodos.
+    log_features : bool
+        Si es ``False`` las features quedan sin comprimir en log.
 
     Returns
     -------
@@ -450,8 +517,9 @@ def overwrite_rv_features(
     feat["rv_weekly"] = rv.rolling(5 * b, min_periods=5 * b).mean()
     feat["rv_monthly"] = rv.rolling(22 * b, min_periods=22 * b).mean()
     feat["vol_ratio"] = rv / (feat["rv_weekly"] + 1e-10)
-    for col in RV_FEATURES:
-        feat[col] = np.log(feat[col].clip(lower=1e-12))
+    if log_features:
+        for col in RV_FEATURES:
+            feat[col] = np.log(feat[col].clip(lower=1e-12))
     return feat
 
 

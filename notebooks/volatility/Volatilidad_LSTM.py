@@ -91,10 +91,8 @@ from thesis.volatility_evaluation import (
 from thesis.volatility_models import (
     HARRVModel,
     LinearLagModel,
-    QLIKELoss,
     VolatilityLSTM,
     set_volatility_seed,
-    sigma_from_standardized,
     train_lstm,
 )
 
@@ -112,6 +110,7 @@ CONFIG: dict[str, Any] = {
     "lookback": 5,
     "forecast_horizon": 5,
     "smoothing_window": 1,
+    "linex_b": 0.8,
     "features": [
         "rv_daily",
         "rv_weekly",
@@ -140,8 +139,11 @@ CONFIG: dict[str, Any] = {
     "grad_clip": 1.0,
     # Backtest
     "cost_bps": 0.0,
-    # Ventana del momentum de la estrategia (sesiones): M_t(252), un año.
-    "mom_window": 252,
+    # Ventana del momentum de la estrategia (sesiones): M_t(126), medio año.
+    "mom_window": 126,
+    # False: sin señal direccional (siempre comprado) y posición
+    # ``clip(σ̄/σ̂, 0, 1)``, es decir, Buy & Hold ajustado por volatilidad.
+    "momentum": False,
     # Tasa libre de riesgo anual para los Sharpe (3 %, como en el Cap. Estrategias).
     "rf_annual": RISK_FREE_RATE,
     # Salidas
@@ -157,10 +159,10 @@ CONFIG: dict[str, Any] = {
 
 #: Optimización de hiperparámetros (etapa 0, Optuna), misma estrategia que
 #: ``Volatilidad_LSTM_Alpaca.py``: TPE + ``MedianPruner``, estudio reanudable en
-#: SQLite y objetivo = mejor pérdida QLIKE de **validación** (el test no
+#: SQLite y objetivo = mejor pérdida LINEX de **validación** (el test no
 #: interviene).  Es cara: ``run=False`` solo carga el estudio guardado.
 HPO: dict[str, Any] = {
-    "run": True,
+    "run": False,
     # Trials totales del estudio (los ya terminados no se repiten).
     "n_trials": 40,
     # Listas = categóricas; tuplas = continuas (``lr``/``weight_decay`` en log).
@@ -184,6 +186,7 @@ _HPO_KEYS: tuple[str, ...] = (
     "train_end",
     "val_end",
     "forecast_horizon",
+    "linex_b",
     "features",
     "grad_clip",
 )
@@ -224,12 +227,6 @@ def hpo_fingerprint(cfg: dict[str, Any], hpo: dict[str, Any]) -> str:
     payload = {**fixed, **hpo["overrides"], "space": hpo["space"], "seed": SEED}
     text = json.dumps(payload, sort_keys=True, default=str)
     return hashlib.sha256(text.encode()).hexdigest()[:16]
-
-
-def _qlike(prepared: dict[str, Any]) -> QLIKELoss:
-    """QLIKE sobre la volatilidad, con la media/desviación del σ de train."""
-    sc = prepared["y_scaler"]
-    return QLIKELoss(sc.mean_[0], sc.scale_[0])
 
 
 def _suggest(trial: Any, space: dict[str, Any]) -> dict[str, Any]:
@@ -273,8 +270,7 @@ def _hpo_objective(cfg: dict[str, Any], hpo: dict[str, Any], storage_dir: Path):
         with contextlib.redirect_stdout(io.StringIO()):
             history = train_lstm(
                 model, prep["train_loader"], prep["X_vl_t"], prep["y_vl_t"],
-                tcfg, device, criterion=_qlike(prep),
-                epoch_callback=report, verbose=False,
+                tcfg, device, epoch_callback=report, verbose=False,
             )
         val_loss = np.asarray(history["val_loss"])
         trial.set_user_attr("best_epoch", int(np.argmin(val_loss)) + 1)
@@ -295,7 +291,7 @@ def run_hpo(
 
     Con ``hpo["run"] = True`` corre (o reanuda) el estudio; con ``False`` solo
     lo carga si ya existe en disco.  Todo se decide en **validación**: el
-    objetivo es la mejor pérdida QLIKE de validación del trial (en volatilidad).
+    objetivo es la mejor pérdida LINEX de validación del trial.
 
     Nota: con distinto ``lookback`` las secuencias de validación pierden
     ``lookback`` filas iniciales, así que los conjuntos de validación difieren
@@ -354,7 +350,7 @@ def run_hpo(
         return {**empty, "study": study, "trials": trials}
 
     best = {**hpo["overrides"], **study.best_trial.params}
-    print(f"\n[HPO] Mejor trial (QLIKE de validación = {study.best_value:.5f}):")
+    print(f"\n[HPO] Mejor trial (LINEX de validación = {study.best_value:.5f}):")
     print(f"  Parámetros elegidos: {best}")
     print(f"  Atributos: {study.best_trial.user_attrs}")
     return {"study": study, "trials": trials, "best": best, "best_value": study.best_value}
@@ -445,12 +441,7 @@ def prepare_data(config: dict[str, Any] | None = None) -> dict[str, Any]:
     print(f"  Test:  {test_df.index[0].date()} → {test_df.index[-1].date()}")
 
     # --- Escalado ---
-    # La red predice la **volatilidad** (σ anualizada), no su log: el target
-    # estandarizado es σ = exp(target_log_vol).  ``y_*`` (log) se conservan
-    # para el HAR-RV, que se estima en log, y para el cálculo de σ̄.
-    scaled = scale_splits(
-        X_tr, X_vl, X_te, np.exp(y_tr), np.exp(y_vl), np.exp(y_te)
-    )
+    scaled = scale_splits(X_tr, X_vl, X_te, y_tr, y_vl, y_te)
     X_tr_s, X_vl_s, X_te_s = scaled["X_train"], scaled["X_val"], scaled["X_test"]
     y_tr_s, y_vl_s, y_te_s = scaled["y_train"], scaled["y_val"], scaled["y_test"]
     X_scaler = scaled["X_scaler"]
@@ -593,7 +584,6 @@ def train_and_infer(
         prepared["y_vl_t"],
         cfg,
         device,
-        criterion=_qlike(prepared),
     )
 
     # --- Predicciones en test ---
@@ -607,15 +597,12 @@ def train_and_infer(
     n_eval = min(len(yte_seq), len(y_pred_lstm), len(y_pred_har_te))
 
     y_scaler = prepared["y_scaler"]
-    y_true_log = prepared["y_te"][LB : LB + n_eval].astype(np.float64)
-    # La red devuelve σ estandarizado → σ̂ > 0 → log (formato de inference.pkl).
-    y_lstm_log = np.log(
-        sigma_from_standardized(
-            y_pred_lstm[:n_eval].astype(np.float64),
-            y_scaler.mean_[0],
-            y_scaler.scale_[0],
-        )
-    )
+    y_true_log = y_scaler.inverse_transform(
+        prepared["y_te_s"][LB : LB + n_eval].reshape(-1, 1)
+    ).ravel()
+    y_lstm_log = y_scaler.inverse_transform(
+        y_pred_lstm[:n_eval].reshape(-1, 1)
+    ).flatten()
     y_har_log = y_pred_har_te[:n_eval]
 
     # sigma_bar: mediana del TRAIN en espacio sigma (evita look-ahead).
@@ -874,7 +861,7 @@ def run_backtest_and_strategies(
     # descarta para que ``ret_te_aligned``, ``y_lstm[:-1]`` y ``bt_dates``
     # tengan la misma longitud.
     # Retornos previos al primer día operado: sólo completan la ventana de
-    # M_t(252) desde el inicio del test (no se operan ni se evalúan).
+    # M_t(126) desde el inicio del test (no se operan ni se evalúan).
     close = download_ohlcv(cfg["ticker"], start=cfg["start_date"])["Close"]
     log_ret = np.log(close / close.shift(1)).dropna()
     ret_warmup = log_ret[log_ret.index < bt_dates[0]].to_numpy()
@@ -887,6 +874,7 @@ def run_backtest_and_strategies(
         mom_window=cfg["mom_window"],
         ret_warmup=ret_warmup,
         rf_annual=cfg["rf_annual"],
+        momentum=cfg["momentum"],
     )
     asset_stats = summarize_returns(
         np.expm1(ret_te_aligned), rf_annual=cfg["rf_annual"]
@@ -1030,8 +1018,7 @@ def run_controls(
     n = len(art["y_true_log"])
     lin = LinearLagModel().fit(prepared["Xtr_seq"], prepared["ytr_seq"])
     p_s = lin.predict(prepared["Xte_seq"])[:n]
-    sc = prepared["y_scaler"]  # σ estandarizado → σ (positiva)
-    y_lin_log = np.log(sigma_from_standardized(p_s.astype(np.float64), sc.mean_[0], sc.scale_[0]))
+    y_lin_log = prepared["y_scaler"].inverse_transform(p_s.reshape(-1, 1)).ravel()
 
     y_true = np.exp(art["y_true_log"])
     preds = {
@@ -1089,6 +1076,7 @@ def run_controls(
             mom_window=cfg["mom_window"],
             ret_warmup=warm,
             rf_annual=cfg["rf_annual"],
+            momentum=cfg["momentum"],
         )
         strat_rows.append(
             {
@@ -1267,7 +1255,7 @@ if __name__ == "__main__":
     ax.plot(history["train_loss"], color="C0", lw=1.2, label="Entrenamiento")
     ax.plot(history["val_loss"], color="C1", lw=1.2, label="Validación")
     ax.set_xlabel("Época")
-    ax.set_ylabel(r"$\ell_{\text{QLIKE}}$")
+    ax.set_ylabel(r"$\ell_{\text{LINEX}}$")
     # ax.set_title("Pérdida de entrenamiento")
     ax.legend()
     fig.savefig(PLOT_PATHS["loss"])
@@ -1300,13 +1288,12 @@ if __name__ == "__main__":
 if __name__ == "__main__":
     fig, ax = plt.subplots()
 
-    # Serie real como área sombreada de fondo + borde sutil
-    ax.fill_between(dates, 0, y_true, color=pal.GREY, alpha=0.1, zorder=1, label="Real")
-    ax.plot(dates, y_true, color=pal.GRID, lw=0.5, alpha=0.45, zorder=1)
-
-    # LSTM en primer plano (zorder=3) y HAR-RV detrás con trazo discontinuo (zorder=2)
-    ax.plot(dates, y_lstm, color=pal.BLUE, lw=0.9, alpha=0.95, zorder=3, label="LSTM")
-    ax.plot(dates, y_har, color=pal.ROSE, lw=0.9, alpha=0.95, zorder=2, label="HAR-RV")
+    # Serie real al fondo (gris de la paleta, área + trazo fino); los modelos
+    # van encima con trazo fino: HAR-RV (rosa) detrás y LSTM (azul) delante.
+    ax.fill_between(dates, 0, y_true, color=pal.GREY, alpha=0.25, lw=0, zorder=1)
+    ax.plot(dates, y_true, color=pal.GRID, lw=0.6, alpha=0.5, zorder=1, label="Real")
+    ax.plot(dates, y_har, color=pal.ROSE, lw=0.7, zorder=2, label="HAR-RV")
+    ax.plot(dates, y_lstm, color=pal.BLUE, lw=0.7, zorder=3, label="LSTM")
 
     ax.set_xlabel("Fecha")
     ax.set_ylabel(r"$\sigma_{t+5}^{(5)}$ anual")
@@ -1368,7 +1355,6 @@ if __name__ == "__main__":
     # Los retornos del backtest son simples: la riqueza es ``cumprod(1 + r)``
     # y las fechas son las del retorno operado (``bt_dates``).
     equity_vol = np.cumprod(1.0 + bt["ret_vol"])
-    equity_base = np.cumprod(1.0 + bt["ret_base"])
     equity_bh = np.cumprod(1.0 + bt["ret_bh"])
 
     fig, ax = plt.subplots()
@@ -1377,23 +1363,14 @@ if __name__ == "__main__":
         equity_vol,
         color="C0",
         lw=1.3,
-        label=f"Con Volatilidad (SR = {bt['sharpe_vol']:.2f})",
+        label=f"Ajustada (SR = {bt['sharpe_vol']:.2f})",
     )
-    ax.plot(
-        bt_dates,
-        equity_base,
-        color="C1",
-        lw=1.3,
-        ls="--",
-        label=f"Base (SR = {bt['sharpe_base']:.2f})",
-    )
-
     ax.plot(
         bt_dates,
         equity_bh,
-        color="black",
+        color="0.5",
         lw=1.3,
-        ls=":",
+        zorder=1,
         label=rf"Buy \& Hold (SR = {bt['sharpe_bh']:.2f})",
     )
     ax.set_xlabel("Fecha")

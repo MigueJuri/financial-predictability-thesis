@@ -18,9 +18,21 @@
 # Variante del cuaderno `Volatilidad_LSTM.py` que descarga barras de
 # **5 minutos** de **Alpaca** (feed SIP) y las agrega a barras de
 # ``bar_minutes`` minutos (de 15 min a una sesión completa, 390 min) para
-# alimentar a la LSTM.  Tras estandarizarlas, las 13 features se proyectan
-# sobre sus componentes principales (PCA ajustado solo en train,
-# ``pca_components`` en :data:`CONFIG`).
+# alimentar a la LSTM.
+#
+# **Features**: además de las 13 originales se calcula un conjunto ampliado
+# de ~90 features causales con escalas de una barra a un año
+# (``EXTENDED_FEATURE_GROUPS`` en `src/thesis/volatility_bars.py`): RV
+# multiescala (1-252 sesiones) y de la sesión en curso, semivarianzas,
+# variación bipotencia y saltos, cuarticidad, asimetría y curtosis
+# realizadas, estimadores de rango (Parkinson, Garman-Klass,
+# Rogers-Satchell, Yang-Zhang), volatilidad cierre a cierre, vol-of-vol y
+# régimen, retornos y apalancamiento, volumen e iliquidez de Amihud,
+# calendario y la estructura temporal del VIX (VIX, VIX9D, VIX3M, pendientes
+# y prima de varianza; cierres de ``d-1``).  Las nuevas variables positivas
+# van siempre en log.  Tras estandarizarlas se proyectan sobre las
+# **20 componentes principales** de mayor varianza (PCA ajustado solo en
+# train), que son la entrada de la LSTM y del modelo lineal.
 #
 # Diseño del experimento:
 #
@@ -53,7 +65,9 @@
 # entorno (p. ej. `uv run --env-file .env ...`); el archivo `.env` está
 # ignorado por Git.  El feed SIP requiere suscripción.
 #
-# **Caché**: las barras descargadas viven en ``data/volatility_alpaca/raw``;
+# **VIX**: cierres diarios de Yahoo Finance (``yfinance``), sin credenciales.
+#
+# **Caché**: las barras descargadas y el VIX viven en ``data/volatility_alpaca/raw``;
 # los artefactos de cada configuración en
 # ``data/volatility_alpaca/<fingerprint>``; los estudios de Optuna en
 # ``data/volatility_alpaca/hpo/<fingerprint>`` (reanudables).
@@ -87,13 +101,20 @@ if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
 from thesis import palette as pal
-from thesis.config import DATA_DIR, RISK_FREE_RATE, SEED
+from thesis.config import DATA_DIR, RISK_FREE_RATE, SEED, TRADING_DAYS
 from thesis.volatility import count_extreme_moves
-from thesis.volatility_bars import BarExperimentFactory
+from thesis.volatility_bars import (
+    ALL_BAR_FEATURES,
+    BASE_FEATURES,
+    EXTENDED_FEATURE_GROUPS,
+    BarExperimentFactory,
+)
 from thesis.volatility_evaluation import (
     calculate_adaptability,
+    decay_func,
     diebold_mariano_test,
     evaluate_forecasts,
+    fit_decay,
     run_vol_timing_backtest,
     summarize_returns,
 )
@@ -110,7 +131,11 @@ from thesis.volatility_hpo import (
     train_lstm_on_experiment,
     trials_dataframe,
 )
-from thesis.volatility_intraday import download_ohlcv_alpaca
+from thesis.volatility_intraday import (
+    VIX_TICKERS,
+    download_ohlcv_alpaca,
+    download_vix_term_structure,
+)
 
 # %%
 # ## Configuración del experimento
@@ -123,40 +148,33 @@ CONFIG: dict[str, Any] = {
     "base_minutes": 5,
     "feed": "sip",
     "adjustment": "all",
+    # Índices de volatilidad (Yahoo) → columnas; None = sin features de VIX.
+    "vix_tickers": dict(VIX_TICKERS),
+    # Compresión log de las 13 features originales positivas (RV, Parkinson,
+    # GK, volumen relativo, rango...).  False = escala original.  Las
+    # ampliadas positivas van siempre en log.
+    "log_features": False,
     # Divisiones temporales (por sesión, inclusive)
     "train_end": "2020-12-31",
     "val_end": "2022-12-31",
     # Secuencias: barras de ``bar_minutes`` (debe dividir 390 y ser múltiplo
     # de 5) y ``lookback_days`` sesiones de historia por secuencia.
-    "bar_minutes": 390,
-    "lookback_days": 5,
+    "bar_minutes": 130,
+    "lookback_days": 1,
     # Horizonte fijo de una sesión (target = RV de d+1), coherente con el
     # backtest diario.  No se optimiza; ver :data:`FORECAST_HORIZON`.
     "forecast_horizon": 1,
     # Uno de cada ``train_stride`` orígenes de train (1 = todas las barras).
     "train_stride": 1,
-    "linex_b": 0.8,
-    "features": [
-        "rv_daily",
-        "rv_weekly",
-        "rv_monthly",
-        "vol_ratio",
-        "gap",
-        "parkinson_vol",
-        "gk_vol",
-        "rsi_14",
-        "rel_volume",
-        "volume_trend",
-        "intraday_range",
-        "skew_5",
-        "mean_ret_5",
-    ],
+    "linex_b": 0.5,
+    # 13 originales + ~90 ampliadas (con VIX); ver EXTENDED_FEATURE_GROUPS.
+    "features": list(ALL_BAR_FEATURES),
     # PCA sobre las features estandarizadas (ajustado solo en train):
-    # float en (0, 1) = fracción de varianza a retener; int = nº de
-    # componentes; None = todas las componentes (solo rotación).
-    "pca_components": 0.95,
+    # int = nº de componentes (las de mayor varianza); float en (0, 1) =
+    # fracción de varianza a retener; None = todas (solo rotación).
+    "pca_components": 20,
     # Arquitectura
-    "hidden": 3,
+    "hidden": 12,
     "dropout": 0.2,
     # Entrenamiento
     "batch_size": 16,
@@ -170,8 +188,11 @@ CONFIG: dict[str, Any] = {
     "linear_alphas": list(DEFAULT_ALPHAS),
     # Backtest (post-proceso: no entra en el fingerprint)
     "cost_bps": 0.0,
-    # Ventana del momentum de la estrategia (sesiones): M_t(252), un año.
-    "mom_window": 252,
+    # Sin señal de momentum: siempre comprado, escalado por la volatilidad.
+    "momentum": False,
+    # Referencia de volatilidad σ̄_t: mediana rodante de la σ realizada de las
+    # últimas ``sigma_ref_window`` sesiones, con shift(1) (usa hasta t-1).
+    "sigma_ref_window": 252,
     # Tasa libre de riesgo anual para los Sharpe (3 %, como en el Cap. Estrategias).
     "rf_annual": RISK_FREE_RATE,
     # Salidas (se reubican a ``cache_dir`` salvo que se pasen rutas absolutas)
@@ -185,7 +206,7 @@ CONFIG: dict[str, Any] = {
 #: Optimización de hiperparámetros (etapa 0).  Es cara: ``run=False`` solo
 #: carga los estudios ya guardados (si existen).
 HPO: dict[str, Any] = {
-    "run": False,
+    "run": True,
     # Trials totales del estudio (los ya terminados no se repiten).
     "n_trials": 40,
     "space": copy.deepcopy(DEFAULT_SPACE),
@@ -209,6 +230,8 @@ _DATA_KEYS: tuple[str, ...] = (
     "base_minutes",
     "feed",
     "adjustment",
+    "vix_tickers",
+    "log_features",
 )
 
 #: Claves que definen el experimento y entran en el fingerprint del caché.
@@ -341,7 +364,25 @@ def load_factory(config: dict[str, Any] | None = None) -> BarExperimentFactory:
         )
         print(f"  Barras base: {raw.shape} | {raw.index[0]} → {raw.index[-1]}")
         print("  Nota: el timestamp de Alpaca marca el inicio de la barra.")
-        factory = BarExperimentFactory(raw, base_minutes=cfg["base_minutes"])
+        print(f"  Features originales en log: {cfg['log_features']}")
+        market = None
+        if cfg.get("vix_tickers"):
+            market = download_vix_term_structure(
+                cfg["start_date"],
+                cfg.get("end_date"),
+                tickers=cfg["vix_tickers"],
+                cache_dir=ALPACA_DIR / "raw",
+            )
+            print(
+                f"  VIX ({', '.join(market.columns)}): {len(market)} días | "
+                f"{market.index[0].date()} → {market.index[-1].date()}"
+            )
+        factory = BarExperimentFactory(
+            raw,
+            base_minutes=cfg["base_minutes"],
+            log_features=cfg["log_features"],
+            market=market,
+        )
         daily = factory.daily
         print(
             f"  Sesión regular: {len(factory.df_base)} barras, {len(daily)} sesiones "
@@ -430,7 +471,7 @@ def run_hpo(
     cols = [
         "n_complete", "val_linex", "bar_minutes", "lookback_days",
         "hidden", "dropout", "lr", "batch_size", "skill_lstm", "skill_lineal",
-        "r2_lstm", "r2_lineal", "r2_harrv", "sharpe_lstm", "sharpe_base", "n",
+        "r2_lstm", "r2_lineal", "r2_harrv", "sharpe_lstm", "n",
     ]
     print("\n[HPO] Mejor trial (métricas de validación):")
     print(
@@ -491,9 +532,17 @@ def prepare_data(config: dict[str, Any] | None = None) -> dict[str, Any]:
         f"\n[BARRAS] {cfg['bar_minutes']} min → {b} barras/sesión; "
         f"secuencias de {L} barras ({cfg['lookback_days']} sesiones)."
     )
+    feats = set(cfg["features"])
+    counts = {"Originales": len(feats & set(BASE_FEATURES))}
+    counts |= {g: len(feats & set(c)) for g, c in EXTENDED_FEATURE_GROUPS.items()}
+    print(
+        f"[FEATURES] {len(cfg['features'])} en total: "
+        + ", ".join(f"{g} {n}" for g, n in counts.items() if n)
+    )
     print(
         f"[PCA] {len(cfg['features'])} features → {exp['pca'].n_components_} "
-        f"componentes (varianza explicada en train: {evr.sum():.1%})"
+        f"componentes (varianza explicada en train: {evr.sum():.1%}; "
+        f"primeras 5: {', '.join(f'{v:.1%}' for v in evr[:5])})"
     )
     for split in ("train", "val", "test"):
         d = exp["dates"][split]
@@ -597,6 +646,28 @@ def train_and_infer(
 
 
 # %%
+def _rolling_sigma_ref(cfg: dict[str, Any], bt_dates: Any) -> np.ndarray:
+    """Mediana rodante de la σ realizada diaria, alineada con ``bt_dates``.
+
+    σ realizada de la sesión ``j``: ``sqrt(252 · rv_intraday_j)`` (anualizada).
+    La referencia de la sesión operada ``j`` es la mediana de las
+    ``sigma_ref_window`` sesiones **anteriores** (``shift(1)``): sin
+    look-ahead y con historia previa al test (train/val) como calentamiento.
+    """
+    daily = load_factory(cfg).daily
+    sigma_real = np.sqrt(TRADING_DAYS * daily["rv_intraday"])
+    w = int(cfg["sigma_ref_window"])
+    ref = sigma_real.rolling(w, min_periods=w).median().shift(1)
+    out = ref.reindex(pd.DatetimeIndex(bt_dates)).to_numpy(dtype=float) + 1e-8
+    if np.isnan(out).any():
+        raise ValueError(
+            f"σ̄_t con NaN en el test: faltan {w} sesiones previas o fechas "
+            "desalineadas con las sesiones del experimento."
+        )
+    return out
+
+
+# %%
 def load_predictions(config: dict[str, Any] | None = None) -> dict[str, Any]:
     """Etapa 3: lee la inferencia y pasa a volatilidad anualizada (cruda).
 
@@ -606,7 +677,8 @@ def load_predictions(config: dict[str, Any] | None = None) -> dict[str, Any]:
     Returns
     -------
     dict[str, Any]
-        Series en sigma, ``persistence``, ``sigma_bar``, fechas de los
+        Series en sigma, ``persistence``, ``sigma_bar`` (mediana del train),
+        ``sigma_ref`` (mediana rodante por sesión operada), fechas de los
         orígenes (``dates``) y de los retornos operados (``bt_dates``),
         ``bt_ret``, ``bt_ret_warmup``, ``horizon`` y ``history``.
     """
@@ -623,7 +695,9 @@ def load_predictions(config: dict[str, Any] | None = None) -> dict[str, Any]:
         "persistence", "sigma_bar", "dates", "bt_dates", "bt_ret", "bt_ret_warmup",
         "horizon", "history", "val_scores", "linear_alpha",
     )
+    sigma_ref = _rolling_sigma_ref(cfg, art["bt_dates"])
     return {
+        "sigma_ref": sigma_ref,
         "y_true": np.exp(art["y_true_log"]),
         "y_lstm": np.exp(art["y_lstm_log"]),
         "y_lin": np.exp(art["y_lin_log"]),
@@ -711,10 +785,9 @@ def _backtest(
     return run_vol_timing_backtest(
         preds["bt_ret"],
         sigma_hat,
-        preds["sigma_bar"],
+        preds["sigma_ref"],
         cfg["cost_bps"],
-        mom_window=cfg["mom_window"],
-        ret_warmup=preds["bt_ret_warmup"],
+        momentum=cfg["momentum"],
         rf_annual=cfg["rf_annual"],
     )
 
@@ -725,15 +798,16 @@ def run_backtest_and_strategies(
 ) -> dict[str, Any]:
     """Etapa 5: backtest de vol-timing con la LSTM (test).
 
-    Al cierre de cada sesión ``d`` se fija la posición de ``d+1``: signo del
-    momentum ``M_t(252)`` (con retornos hasta ``d``) escalado por
-    ``σ̄ / σ̂``.  Re-ejecutable sin reentrenar (p. ej. al
+    Al cierre de cada sesión ``d`` se fija la posición de ``d+1``: siempre
+    comprado, con tamaño ``clip(σ̄_t / σ̂, 0, 1)`` (sin señal de momentum), donde
+    ``σ̄_t`` es la mediana rodante de la σ realizada de las últimas
+    ``sigma_ref_window`` sesiones (``shift(1)``).  Re-ejecutable sin reentrenar (p. ej. al
     cambiar ``cost_bps``).
 
     Returns
     -------
     dict[str, Any]
-        ``backtest``, ``summary`` (Vol-Timed, Baseline, Buy & Hold),
+        ``backtest``, ``summary`` (Vol-Timed, Buy & Hold),
         ``asset_stats`` y ``bt_dates``.
     """
     cfg = _merge_config(config)
@@ -753,13 +827,6 @@ def run_backtest_and_strategies(
                 "calmar": bt["calmar_vol"],
             },
             {
-                "strategy": "Baseline",
-                "total_return": bt["total_base"],
-                "sharpe": bt["sharpe_base"],
-                "maxdd": bt["maxdd_base"],
-                "calmar": bt["calmar_base"],
-            },
-            {
                 "strategy": "Buy & Hold",
                 "total_return": asset_stats["total_return"],
                 "sharpe": asset_stats["sharpe"],
@@ -769,9 +836,8 @@ def run_backtest_and_strategies(
         ]
     )
     print(summary.to_string(index=False, float_format=lambda x: f"{x:+.4f}"))
-    print(f"\n  Mejora Sharpe vs baseline: {bt['sharpe_improvement']:+.4f}")
     print(f"  Mejora Sharpe vs buy & hold: {bt['sharpe_vs_bh']:+.4f}")
-    if bt["sharpe_improvement"] > 0.2:
+    if bt["sharpe_vs_bh"] > 0.2:
         print("  ✓ Mejora > 0.2 Sharpe: la predicción de vol agrega valor.")
     else:
         print("  ✗ Mejora ≤ 0.2: la predicción de vol es marginal para el sizing.")
@@ -792,9 +858,7 @@ def run_controls(
 
     LSTM, HAR-RV, la regresión lineal (mismos predictores y rezagos que la
     LSTM) y la persistencia (volatilidad realizada de la sesión ``d``), con
-    la misma ``σ̄``, la misma señal de momentum y el mismo rebalanceo
-    diario.  ``Base`` (``f = 1``) es el caso sin
-    pronóstico.
+    la misma ``σ̄`` y el mismo rebalanceo diario (siempre comprado).
 
     Returns
     -------
@@ -821,15 +885,6 @@ def run_controls(
                 "exposure": bt["exposure_vol"],
             }
         )
-    rows.append(
-        {
-            "strategy": "Base",
-            "total_return": bt["total_base"],
-            "sharpe": bt["sharpe_base"],
-            "maxdd": bt["maxdd_base"],
-            "exposure": bt["exposure_base"],
-        }
-    )
     strategies = pd.DataFrame(rows)
     print("\n[CONTROLES] Estrategia con distintos sigma_hat (test):")
     print(strategies.to_string(index=False, float_format=lambda x: f"{x:+.4f}"))
@@ -937,6 +992,8 @@ if __name__ == "__main__":
         "ranks": FIG_DIR / "lstm_vol_alpaca_ranks.pdf",
         "april2025": FIG_DIR / "lstm_vol_alpaca_april2025.pdf",
         "hpo_bars": FIG_DIR / "lstm_vol_alpaca_hpo_bars.pdf",
+        "pca_scree": FIG_DIR / "lstm_vol_alpaca_pca_scree.pdf",
+        "pca_loadings": FIG_DIR / "lstm_vol_alpaca_pca_loadings.pdf",
     }
 
 # %%
@@ -996,23 +1053,24 @@ if __name__ == "__main__":
 # ### 3. Evolución de la volatilidad
 
 if __name__ == "__main__":
-    fig, ax = plt.subplots()
-    ax.fill_between(
-        dates,
-        0,
-        y_true,
-        color=pal.GREY,
-        alpha=0.3,
-        zorder=1,
-        label="Real",
+    # Un panel por modelo: la realizada (referencia) y la predicción, con el
+    # área entre ambas sombreada (= error).
+    panels = (
+        ("LSTM", y_lstm, pal.BLUE),
+        ("HAR-RV", y_har, pal.ROSE),
+        ("Lineal", y_lin, pal.GREEN),
     )
-    ax.plot(dates, y_lstm, color=pal.BLUE, lw=0.9, zorder=3, label="LSTM")
-    ax.plot(dates, y_har, color=pal.ROSE, lw=0.9, zorder=2, label="HAR-RV")
-    ax.plot(dates, y_lin, color=pal.GREEN, lw=0.9, ls="--", zorder=2, label="Lineal")
-    ax.set_xlabel("Fecha")
-    ax.set_ylabel(r"$\sigma_{t+1}$ anual")
-    ax.set_ylim(bottom=0)
-    ax.legend(frameon=False)
+    fig, axes = plt.subplots(
+        len(panels), 1, figsize=(W, 1.1 * W), sharex=True, sharey=True
+    )
+    for ax, (name, pred, color) in zip(axes, panels):
+        ax.plot(dates, y_true, color=pal.INK, lw=0.7, zorder=2)
+        ax.plot(dates, pred, color=color, lw=0.9, zorder=3)
+        ax.fill_between(dates, y_true, pred, color=color, alpha=0.25, zorder=1)
+        ax.text(0.02, 0.9, name, transform=ax.transAxes, va="top", color=color)
+        ax.set_ylim(bottom=0)
+    axes[-1].set_xlabel("Fecha")
+    fig.supylabel(r"$\sigma_{t+1}$ anual")
     fig.savefig(PLOT_PATHS["timeseries"])
     plt.show()
 
@@ -1020,15 +1078,16 @@ if __name__ == "__main__":
 # ### 4. Adaptabilidad post-shock
 
 if __name__ == "__main__":
-    k_max = 11
+    k_max = 5  # días hábiles post-shock: 0 (día del shock) a 5
     curves = {
-        name: calculate_adaptability(y_true, p, horizon=k_max, threshold=2.5)
+        name: calculate_adaptability(y_true, p, horizon=k_max, threshold=2.5, start=0)
         for name, p in (("LSTM", y_lstm), ("HAR-RV", y_har), ("Lineal", y_lin))
     }
     if all(np.allclose(c[0], 0.0) for c in curves.values()):
         print("[ADAPTABILIDAD] No hay shocks en el test; se omite la figura.")
     else:
-        k = np.arange(1, k_max + 1)
+        k = np.arange(0, k_max + 1)
+        k_fine = np.linspace(0, k_max, 101)  # ajuste exponencial, mayor resolución
         fig, ax = plt.subplots(figsize=(W, 0.55 * W))
         styles = {
             "LSTM": (pal.BLUE, "o", "-"),
@@ -1038,10 +1097,13 @@ if __name__ == "__main__":
         for name, (mae, hl) in curves.items():
             color, marker, ls = styles[name]
             label = rf"{name} ($t_{{1/2}} = {hl:.1f}$ d)" if not np.isnan(hl) else name
-            ax.plot(k, mae, color=color, marker=marker, ms=4, lw=1.2, ls=ls, label=label)
+            ax.plot(k, mae, color=color, marker=marker, ms=4, lw=0, label=label)
+            popt = fit_decay(k, mae)
+            if popt is not None:
+                ax.plot(k_fine, decay_func(k_fine, *popt), color=color, lw=1.2, ls=ls)
         ax.set_xlabel(r"Días hábiles post-shock ($k$)")
         ax.set_ylabel("Error medio absoluto (MAE)")
-        ax.set_xticks(k[::2])
+        ax.set_xticks(k)
         ax.legend()
         fig.savefig(PLOT_PATHS["adaptability"])
         plt.show()
@@ -1058,14 +1120,6 @@ if __name__ == "__main__":
         color=pal.BLUE,
         lw=1.3,
         label=f"Con Volatilidad (SR = {bt['sharpe_vol']:.2f})",
-    )
-    ax.plot(
-        bt_dates,
-        np.cumprod(1.0 + bt["ret_base"]),
-        color=pal.ROSE,
-        lw=1.3,
-        ls="--",
-        label=f"Base (SR = {bt['sharpe_base']:.2f})",
     )
     ax.plot(
         bt_dates,
@@ -1195,6 +1249,54 @@ if __name__ == "__main__":
         ax.legend()
         fig.savefig(PLOT_PATHS["hpo_bars"])
         plt.show()
+
+# %%
+# ### 9. PCA: varianza explicada
+#
+# Fracción de la varianza (en train) de las features estandarizadas que
+# explica cada una de las componentes retenidas, y la acumulada.
+
+if __name__ == "__main__":
+    evr = prepared["explained_variance_ratio"]
+    k = np.arange(1, len(evr) + 1)
+    fig, ax = plt.subplots(figsize=(W, 0.55 * W))
+    ax.bar(k, 100 * evr, color=pal.BLUE, label="Por componente")
+    ax.plot(
+        k, 100 * np.cumsum(evr), color=pal.ROSE, marker="o", ms=3, label="Acumulada"
+    )
+    ax.set_xlabel("Componente principal")
+    ax.set_ylabel(r"Varianza explicada (\%)")
+    ax.set_xticks(k[(k - 1) % 2 == 0])
+    ax.set_ylim(0, 100)
+    ax.legend(loc="center right")
+    fig.savefig(PLOT_PATHS["pca_scree"])
+    plt.show()
+
+# %%
+# ### 10. PCA: peso de cada grupo de features
+#
+# Para cada componente, la suma de las cargas al cuadrado de las features de
+# cada grupo (las cargas de una componente tienen norma 1, así que cada
+# columna suma 1).  Resume qué familias de features dominan cada componente.
+
+if __name__ == "__main__":
+    groups = {"Originales": BASE_FEATURES, **EXTENDED_FEATURE_GROUPS}
+    feat_names = list(BEST_CONFIG["features"])
+    load2 = pd.DataFrame(prepared["pca"].components_.T ** 2, index=feat_names)
+    share = pd.DataFrame(
+        {g: load2.loc[[f for f in cols if f in load2.index]].sum() for g, cols in groups.items()}
+    ).T
+    share = share.loc[share.sum(axis=1) > 0]
+    fig, ax = plt.subplots(figsize=(W, 0.6 * W))
+    im = ax.imshow(share.to_numpy(), aspect="auto", cmap=pal.CMAP_SEQ, vmin=0)
+    cols = np.arange(0, share.shape[1], 2)
+    ax.set_xticks(cols, [str(i + 1) for i in cols])
+    ax.set_yticks(np.arange(share.shape[0]), share.index)
+    ax.grid(False)
+    ax.set_xlabel("Componente principal")
+    fig.colorbar(im, ax=ax, label="Suma de cargas al cuadrado")
+    fig.savefig(PLOT_PATHS["pca_loadings"])
+    plt.show()
 
 # %%
 # ## Publicación de métricas en el ledger

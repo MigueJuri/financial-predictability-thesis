@@ -60,6 +60,108 @@ from thesis.volatility_intraday import (
 #: Minutos entre la medianoche y la apertura de la sesión regular (09:30).
 _OPEN_MINUTE: int = 9 * 60 + 30
 
+#: Medidas realizadas por barra (además de ``rv_bar``) que añade
+#: :func:`resample_session_bars` a partir de los retornos base.
+BAR_MEASURES: tuple[str, ...] = (
+    "rsp_bar",
+    "rsn_bar",
+    "bpv_bar",
+    "r3_bar",
+    "r4_bar",
+    "n_ret",
+)
+
+#: Las 13 features originales de :func:`compute_bar_features`.
+BASE_FEATURES: tuple[str, ...] = (
+    "rv_daily",
+    "rv_weekly",
+    "rv_monthly",
+    "vol_ratio",
+    "gap",
+    "parkinson_vol",
+    "gk_vol",
+    "rsi_14",
+    "rel_volume",
+    "volume_trend",
+    "intraday_range",
+    "skew_5",
+    "mean_ret_5",
+)
+
+#: Features de :func:`compute_extended_bar_features`, por grupo.
+EXTENDED_FEATURE_GROUPS: dict[str, tuple[str, ...]] = {
+    "RV multiescala": (
+        "rv_1d", "rv_2d", "rv_10d", "rv_66d", "rv_126d", "rv_252d",
+        "rv_sod", "rv_sod_rel",
+    ),
+    "Semivarianzas": (
+        "rsp_1d", "rsp_5d", "rsp_22d", "rsn_1d", "rsn_5d", "rsn_22d",
+        "sj_1d", "sj_5d",
+    ),
+    "Saltos": (
+        "bpv_1d", "bpv_5d", "bpv_22d", "jv_1d", "jv_5d", "jv_22d",
+        "jump_ratio_5d",
+    ),
+    "Momentos realizados": (
+        "rq_1d", "rq_5d", "rskew_1d", "rskew_5d", "rskew_22d",
+        "rkurt_1d", "rkurt_22d",
+    ),
+    "Rangos": (
+        "pk_1d", "pk_5d", "pk_66d", "gk_1d", "gk_5d", "gk_66d",
+        "rs_1d", "rs_5d", "rs_22d", "rs_66d", "yz_22d", "yz_66d",
+    ),
+    "Diarias": (
+        "overnight_ret", "overnight_sq_1d", "overnight_sq_5d", "overnight_sq_22d",
+        "cc_vol_5d", "cc_vol_22d", "cc_vol_66d", "cc_vol_252d", "daily_range",
+    ),
+    "Régimen": (
+        "vov_22d", "vov_66d", "rv_z_252d", "rv_pct_252d",
+        "rv_ratio_1_22", "rv_ratio_5_66", "rv_ratio_22_252",
+    ),
+    "Retornos": (
+        "ret_1d", "ret_5d", "ret_22d", "ret_66d", "ret_252d",
+        "lev_neg_1d", "lev_neg_5d", "lev_neg_22d",
+        "drawdown_252d", "ma_dist_50d", "ma_dist_200d", "rsi_5", "rsi_22",
+    ),
+    "Volumen": (
+        "log_volume", "rel_volume_5d", "rel_volume_66d", "amihud_5d", "amihud_22d",
+    ),
+    "Calendario": ("slot_sin", "slot_cos", "dow_sin", "dow_cos", "month_end"),
+    "VIX": (
+        "vix", "vix9d", "vix3m", "vix_slope", "vix9d_slope", "vrp",
+        "vix_chg_1d", "vix_chg_5d",
+    ),
+}
+
+#: Nombres de todas las features nuevas (sin las de VIX si no hay mercado).
+EXTENDED_FEATURES: tuple[str, ...] = tuple(
+    f for group in EXTENDED_FEATURE_GROUPS.values() for f in group
+)
+
+#: Conjunto completo: las 13 originales más las ampliadas.
+ALL_BAR_FEATURES: tuple[str, ...] = (*BASE_FEATURES, *EXTENDED_FEATURES)
+
+#: Features ampliadas estrictamente positivas: siempre se comprimen en log.
+EXT_LOG_COLS: tuple[str, ...] = (
+    "rv_1d", "rv_2d", "rv_10d", "rv_66d", "rv_126d", "rv_252d",
+    "rv_sod", "rv_sod_rel",
+    "rsp_1d", "rsp_5d", "rsp_22d", "rsn_1d", "rsn_5d", "rsn_22d",
+    "bpv_1d", "bpv_5d", "bpv_22d",
+    "rq_1d", "rq_5d", "rkurt_1d", "rkurt_22d",
+    "pk_1d", "pk_5d", "pk_66d", "gk_1d", "gk_5d", "gk_66d",
+    "rs_1d", "rs_5d", "rs_22d", "rs_66d", "yz_22d", "yz_66d",
+    "overnight_sq_1d", "overnight_sq_5d", "overnight_sq_22d",
+    "cc_vol_5d", "cc_vol_22d", "cc_vol_66d", "cc_vol_252d", "daily_range",
+    "vov_22d", "vov_66d",
+    "rv_ratio_1_22", "rv_ratio_5_66", "rv_ratio_22_252",
+    "rel_volume_5d", "rel_volume_66d", "amihud_5d", "amihud_22d",
+)
+
+#: Columnas de ``market`` que usa :func:`compute_extended_bar_features`.
+VIX_COLUMNS: tuple[str, ...] = ("vix", "vix9d", "vix3m")
+
+_EPS: float = 1e-12
+
 
 def valid_bar_minutes(base_minutes: int = 5) -> list[int]:
     """Tamaños de barra que dividen la sesión y son múltiplos de la base.
@@ -110,9 +212,15 @@ def resample_session_bars(
     Returns
     -------
     pd.DataFrame
-        Columnas ``Open, High, Low, Close, Volume, rv_bar, session, slot``,
-        indexadas por el inicio de cada barra.  ``session`` es la fecha de la
-        sesión y ``slot`` la posición de la barra dentro de ella (0, 1, …).
+        Columnas ``Open, High, Low, Close, Volume, rv_bar, session, slot`` y
+        las medidas de :data:`BAR_MEASURES`, indexadas por el inicio de cada
+        barra.  ``session`` es la fecha de la sesión y ``slot`` la posición
+        de la barra dentro de ella (0, 1, …).  Las medidas (como ``rv_bar``)
+        excluyen el salto overnight y suman por sesión al valor diario:
+        ``rsp_bar``/``rsn_bar`` (semivarianzas, Σr² con r>0 / r<0),
+        ``bpv_bar`` (variación bipotencia, (π/2)·Σ|r_i||r_{i-1}|, con el par
+        que cruza la frontera de barra asignado a la barra de ``r_i``),
+        ``r3_bar``/``r4_bar`` (Σr³, Σr⁴) y ``n_ret`` (nº de retornos).
 
     Raises
     ------
@@ -136,9 +244,23 @@ def resample_session_bars(
     first = pd.Series(session, index=df.index).ne(
         pd.Series(session, index=df.index).shift(1)
     )
-    r2 = (log_ret.mask(first)) ** 2
+    r = log_ret.mask(first)
+    r2 = r**2
+    # Bipotencia: |r_i||r_{i-1}| con ambos retornos dentro de la sesión
+    # (el producto con el overnight o con la sesión anterior queda en NaN).
+    bp = (np.pi / 2.0) * r.abs() * r.abs().shift(1)
 
-    frame = df.assign(r2=r2.to_numpy(), session=session, slot=slot)
+    frame = df.assign(
+        r2=r2.to_numpy(),
+        rp2=r2.where(r > 0, 0.0).where(r.notna()).to_numpy(),
+        rn2=r2.where(r < 0, 0.0).where(r.notna()).to_numpy(),
+        bp=bp.to_numpy(),
+        r3=(r**3).to_numpy(),
+        r4=(r**4).to_numpy(),
+        has_r=r.notna().astype(float).to_numpy(),
+        session=session,
+        slot=slot,
+    )
     bars = (
         frame.groupby(["session", "slot"], sort=True)
         .agg(
@@ -148,6 +270,12 @@ def resample_session_bars(
             Close=("Close", "last"),
             Volume=("Volume", "sum"),
             rv_bar=("r2", "sum"),
+            rsp_bar=("rp2", "sum"),
+            rsn_bar=("rn2", "sum"),
+            bpv_bar=("bp", "sum"),
+            r3_bar=("r3", "sum"),
+            r4_bar=("r4", "sum"),
+            n_ret=("has_r", "sum"),
         )
         .reset_index()
     )
@@ -156,10 +284,12 @@ def resample_session_bars(
         + pd.to_timedelta(_OPEN_MINUTE + bars["slot"] * bar_minutes, unit="min"),
         name="timestamp",
     )
-    return bars[[*OHLCV_COLUMNS, "rv_bar", "session", "slot"]]
+    return bars[[*OHLCV_COLUMNS, "rv_bar", "session", "slot", *BAR_MEASURES]]
 
 
-def compute_bar_features(bars: pd.DataFrame, bars_per_day: int) -> pd.DataFrame:
+def compute_bar_features(
+    bars: pd.DataFrame, bars_per_day: int, log_features: bool = True
+) -> pd.DataFrame:
     """Las 13 features de volatilidad calculadas sobre barras.
 
     Reutiliza :func:`thesis.volatility.compute_volatility_features` con las
@@ -182,6 +312,9 @@ def compute_bar_features(bars: pd.DataFrame, bars_per_day: int) -> pd.DataFrame:
         Salida de :func:`resample_session_bars`.
     bars_per_day : int
         Barras por sesión completa.
+    log_features : bool
+        ``False`` deja las features estrictamente positivas (RV, Parkinson,
+        volumen relativo, etc.) en su escala original, sin log.
 
     Returns
     -------
@@ -190,8 +323,12 @@ def compute_bar_features(bars: pd.DataFrame, bars_per_day: int) -> pd.DataFrame:
         ``NaN`` por warm-up).
     """
     b = int(bars_per_day)
-    feat = compute_volatility_features(bars[list(OHLCV_COLUMNS)], bars_per_day=b)
-    feat = overwrite_rv_features(feat, bars["rv_bar"], bars_per_day=b)
+    feat = compute_volatility_features(
+        bars[list(OHLCV_COLUMNS)], bars_per_day=b, log_features=log_features
+    )
+    feat = overwrite_rv_features(
+        feat, bars["rv_bar"], bars_per_day=b, log_features=log_features
+    )
 
     session = bars["session"]
     first = session.ne(session.shift(1))
@@ -204,8 +341,276 @@ def compute_bar_features(bars: pd.DataFrame, bars_per_day: int) -> pd.DataFrame:
         lambda s: s.rolling(20, min_periods=20).mean()
     )
     # Misma compresión log que ``rel_volume`` en el módulo diario (LOG_COLS).
-    feat["rel_volume"] = np.log((volume / (slot_mean + 1e-10)).clip(lower=1e-12))
+    rel_volume = volume / (slot_mean + 1e-10)
+    feat["rel_volume"] = (
+        np.log(rel_volume.clip(lower=1e-12)) if log_features else rel_volume
+    )
     return feat
+
+
+def _rsi(close: pd.Series, window: int) -> pd.Series:
+    """RSI de ``window`` periodos normalizado a ``[0, 1]`` (como ``rsi_14``)."""
+    delta = close.diff()
+    gain = delta.clip(lower=0).rolling(window, min_periods=window).mean()
+    loss = (-delta.clip(upper=0)).rolling(window, min_periods=window).mean()
+    return 1.0 - 1.0 / (1.0 + gain / (loss + 1e-10))
+
+
+def _daily_context(
+    daily: pd.DataFrame, market: pd.DataFrame | None
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Features diarias, separadas en conocidas en la apertura y al cierre.
+
+    Returns
+    -------
+    tuple[pd.DataFrame, pd.DataFrame]
+        ``(at_open, at_close)`` indexados por sesión.  ``at_open`` solo usa
+        información disponible en la apertura de ``d`` (el gap overnight);
+        ``at_close`` usa el cierre de ``d`` y debe desplazarse una sesión
+        antes de usarse en las barras de ``d``.
+    """
+    close = daily["Close"]
+    cc_ret = np.log(close / close.shift(1))
+    overnight = np.log(daily["Open"] / close.shift(1))
+    on_sq = overnight**2
+    at_open = pd.DataFrame(
+        {
+            "overnight_ret": overnight,
+            "overnight_sq_1d": on_sq,
+            "overnight_sq_5d": on_sq.rolling(5, min_periods=5).mean(),
+            "overnight_sq_22d": on_sq.rolling(22, min_periods=22).mean(),
+        },
+        index=daily.index,
+    )
+
+    rv = daily["rv_intraday"]
+    log_rv = np.log(rv.clip(lower=_EPS))
+    at_close = pd.DataFrame(index=daily.index)
+    for k in (5, 22, 66, 252):
+        at_close[f"cc_vol_{k}d"] = cc_ret.rolling(k, min_periods=k).std() * np.sqrt(
+            TRADING_DAYS
+        )
+    at_close["daily_range"] = np.log(daily["High"] / daily["Low"])
+    for k in (22, 66):
+        at_close[f"vov_{k}d"] = log_rv.rolling(k, min_periods=k).std()
+    mu = log_rv.rolling(252, min_periods=252).mean()
+    sd = log_rv.rolling(252, min_periods=252).std()
+    at_close["rv_z_252d"] = (log_rv - mu) / (sd + _EPS)
+    at_close["rv_pct_252d"] = rv.rolling(252, min_periods=252).rank(pct=True)
+    for k in (50, 200):
+        at_close[f"_ma_{k}"] = close.rolling(k, min_periods=k).mean()
+
+    if market is not None:
+        missing = set(VIX_COLUMNS) - set(market.columns)
+        if missing:
+            raise ValueError(f"Faltan columnas del VIX en 'market': {missing}")
+        m = market[list(VIX_COLUMNS)].copy()
+        m.index = pd.DatetimeIndex(m.index).normalize()
+        m = m[~m.index.duplicated(keep="last")].sort_index()
+        # Se alinea con las sesiones de SPY; huecos de calendario con ffill.
+        m = m.reindex(m.index.union(daily.index)).ffill().reindex(daily.index)
+        lv = np.log(m.clip(lower=_EPS))
+        at_close["vix"] = lv["vix"]
+        at_close["vix9d"] = lv["vix9d"]
+        at_close["vix3m"] = lv["vix3m"]
+        at_close["vix_slope"] = lv["vix3m"] - lv["vix"]
+        at_close["vix9d_slope"] = lv["vix"] - lv["vix9d"]
+        rv22_ann = TRADING_DAYS * rv.rolling(22, min_periods=22).mean()
+        at_close["vrp"] = (m["vix"] / 100.0) ** 2 - rv22_ann
+        at_close["vix_chg_1d"] = lv["vix"].diff(1)
+        at_close["vix_chg_5d"] = lv["vix"].diff(5)
+    return at_open, at_close
+
+
+def compute_extended_bar_features(
+    bars: pd.DataFrame,
+    bars_per_day: int,
+    daily: pd.DataFrame,
+    market: pd.DataFrame | None = None,
+) -> pd.DataFrame:
+    """Conjunto ampliado de features causales por barra (:data:`EXTENDED_FEATURES`).
+
+    Complementa a :func:`compute_bar_features` con varias escalas de tiempo
+    (de una sesión a un año) y familias de estimadores; ver
+    :data:`EXTENDED_FEATURE_GROUPS`.  Las ventanas están en sesiones ``k`` y
+    abarcan las ``k · bars_per_day`` barras que terminan en la barra actual;
+    las medidas acumuladas se dividen por ``k`` (varianza **por sesión**),
+    de modo que en el cierre coinciden con las medidas diarias.
+
+    Causalidad
+    ----------
+    * Medidas de barra: ventanas que terminan en la barra actual.
+    * ``overnight_*``: conocidas desde la apertura de ``d`` (como ``gap``).
+    * Diarias que usan el cierre (``cc_vol_*``, ``daily_range``, ``vov_*``,
+      ``rv_z_252d``, ``rv_pct_252d``, medias móviles) y el VIX (cierra a las
+      16:15, después del origen de las 16:00): sesión ``d-1`` (``shift(1)``).
+    * Calendario: determinista (``month_end`` con días hábiles).
+
+    Unidades
+    --------
+    Varianzas por sesión sin anualizar (``rv_*``, ``rsp_*``, ``rsn_*``,
+    ``bpv_*``, rangos), ``jv_*`` y ``cc_vol_*`` en volatilidad anualizada,
+    retornos logarítmicos, VIX en log de puntos.  Las columnas de
+    :data:`EXT_LOG_COLS` se devuelven **siempre** en log.
+
+    Parameters
+    ----------
+    bars : pd.DataFrame
+        Salida de :func:`resample_session_bars` (con :data:`BAR_MEASURES`).
+    bars_per_day : int
+        Barras por sesión completa.
+    daily : pd.DataFrame
+        Agregado diario (:func:`thesis.volatility_intraday.aggregate_intraday_to_daily`)
+        de las mismas barras base.
+    market : pd.DataFrame | None
+        Cierres diarios del VIX con columnas :data:`VIX_COLUMNS`.  Si es
+        ``None`` se omiten las features del grupo ``"VIX"``.
+
+    Returns
+    -------
+    pd.DataFrame
+        Features indexadas como ``bars`` (``NaN`` en el warm-up, ~253
+        sesiones).
+    """
+    b = int(bars_per_day)
+    session = bars["session"]
+    slot = bars["slot"]
+    close = bars["Close"]
+    feat: dict[str, pd.Series] = {}
+
+    def roll(s: pd.Series, k: int) -> pd.Series:
+        """Suma rodante de las ``k`` sesiones (``k · b`` barras) previas."""
+        return s.rolling(k * b, min_periods=k * b).sum()
+
+    def per_slot(s: pd.Series, k: int, lag: int = 0) -> pd.Series:
+        """Media de ``k`` sesiones en el mismo slot (opcionalmente rezagada)."""
+        return s.groupby(slot).transform(
+            lambda x: x.shift(lag).rolling(k, min_periods=k).mean()
+        )
+
+    # --- RV multiescala ---
+    rv = bars["rv_bar"]
+    rv_k = {k: roll(rv, k) / k for k in (1, 2, 5, 10, 22, 66, 126, 252)}
+    for k in (1, 2, 10, 66, 126, 252):
+        feat[f"rv_{k}d"] = rv_k[k]
+    rv_sod = rv.groupby(session).cumsum()
+    feat["rv_sod"] = rv_sod
+    feat["rv_sod_rel"] = rv_sod / (per_slot(rv_sod, 22, lag=1) + 1e-10)
+
+    # --- Semivarianzas y saltos ---
+    for k in (1, 5, 22):
+        feat[f"rsp_{k}d"] = roll(bars["rsp_bar"], k) / k
+        feat[f"rsn_{k}d"] = roll(bars["rsn_bar"], k) / k
+    for k in (1, 5):
+        feat[f"sj_{k}d"] = (feat[f"rsp_{k}d"] - feat[f"rsn_{k}d"]) / (rv_k[k] + _EPS)
+    for k in (1, 5, 22):
+        bpv = roll(bars["bpv_bar"], k) / k
+        feat[f"bpv_{k}d"] = bpv
+        feat[f"jv_{k}d"] = np.sqrt(TRADING_DAYS * (rv_k[k] - bpv).clip(lower=0))
+    bpv5 = feat["bpv_5d"]
+    feat["jump_ratio_5d"] = ((rv_k[5] - bpv5) / (rv_k[5] + _EPS)).clip(lower=0)
+
+    # --- Cuarticidad y momentos realizados ---
+    n_ret, r2s = bars["n_ret"], rv
+    for k in (1, 5):
+        feat[f"rq_{k}d"] = (roll(n_ret, k) / 3.0) * roll(bars["r4_bar"], k) / k**2
+    for k in (1, 5, 22):
+        s2 = roll(r2s, k)
+        feat[f"rskew_{k}d"] = (
+            np.sqrt(roll(n_ret, k)) * roll(bars["r3_bar"], k) / (s2**1.5 + _EPS)
+        )
+    for k in (1, 22):
+        s2 = roll(r2s, k)
+        feat[f"rkurt_{k}d"] = roll(n_ret, k) * roll(bars["r4_bar"], k) / (s2**2 + _EPS)
+
+    # --- Rangos con el OHLC de cada barra (varianza por sesión) ---
+    hl = np.log(bars["High"] / bars["Low"])
+    co = np.log(bars["Close"] / bars["Open"])
+    ho, lo_ = np.log(bars["High"] / bars["Open"]), np.log(bars["Low"] / bars["Open"])
+    hc, lc = np.log(bars["High"] / close), np.log(bars["Low"] / close)
+    pk_bar = hl**2 / (4.0 * np.log(2.0))
+    gk_bar = (0.5 * hl**2 - (2.0 * np.log(2.0) - 1.0) * co**2).clip(lower=0)
+    rs_bar = hc * ho + lc * lo_
+    for k in (1, 5, 66):
+        feat[f"pk_{k}d"] = roll(pk_bar, k) / k
+        feat[f"gk_{k}d"] = roll(gk_bar, k) / k
+    for k in (1, 5, 22, 66):
+        feat[f"rs_{k}d"] = roll(rs_bar, k) / k
+    # Yang-Zhang: gap apertura-cierre previo (incluye el overnight en la
+    # primera barra) + cierre-apertura + Rogers-Satchell, por barra · b.
+    o_gap = np.log(bars["Open"] / close.shift(1))
+    for k in (22, 66):
+        n = k * b
+        kappa = 0.34 / (1.34 + (n + 1) / (n - 1))
+        var_o = o_gap.rolling(n, min_periods=n).var()
+        var_c = co.rolling(n, min_periods=n).var()
+        rs_mean = rs_bar.rolling(n, min_periods=n).mean()
+        feat[f"yz_{k}d"] = b * (var_o + kappa * var_c + (1.0 - kappa) * rs_mean)
+
+    # --- Ratios entre escalas ---
+    feat["rv_ratio_1_22"] = rv_k[1] / (rv_k[22] + _EPS)
+    feat["rv_ratio_5_66"] = rv_k[5] / (rv_k[66] + _EPS)
+    feat["rv_ratio_22_252"] = rv_k[22] / (rv_k[252] + _EPS)
+
+    # --- Retornos, apalancamiento y tendencia ---
+    for k in (1, 5, 22, 66, 252):
+        ret = np.log(close / close.shift(k * b))
+        feat[f"ret_{k}d"] = ret
+        if k in (1, 5, 22):
+            feat[f"lev_neg_{k}d"] = ret.clip(upper=0)
+    n_max = 252 * b
+    feat["drawdown_252d"] = close / close.rolling(n_max, min_periods=n_max).max() - 1.0
+    feat["rsi_5"] = _rsi(close, 5 * b)
+    feat["rsi_22"] = _rsi(close, 22 * b)
+
+    # --- Volumen y liquidez ---
+    volume = bars["Volume"].astype(float)
+    feat["log_volume"] = np.log1p(volume)
+    for k in (5, 66):
+        feat[f"rel_volume_{k}d"] = volume / (per_slot(volume, k) + 1e-10)
+    bar_ret = np.log(close / close.shift(1)).abs()
+    illiq = 1e9 * bar_ret / (close * volume + 1e-10)
+    for k in (5, 22):
+        feat[f"amihud_{k}d"] = illiq.rolling(k * b, min_periods=k * b).mean()
+
+    # --- Calendario (determinista) ---
+    sess = pd.DatetimeIndex(session)
+    phase = 2.0 * np.pi * (slot.to_numpy() + 0.5) / b
+    feat["slot_sin"] = pd.Series(np.sin(phase), index=bars.index)
+    feat["slot_cos"] = pd.Series(np.cos(phase), index=bars.index)
+    dow = 2.0 * np.pi * sess.dayofweek.to_numpy() / 5.0
+    feat["dow_sin"] = pd.Series(np.sin(dow), index=bars.index)
+    feat["dow_cos"] = pd.Series(np.cos(dow), index=bars.index)
+    bdays_left = np.busday_count(
+        sess.values.astype("datetime64[D]"),
+        (sess + pd.offsets.BMonthEnd(0)).values.astype("datetime64[D]"),
+    )
+    feat["month_end"] = pd.Series((bdays_left <= 2).astype(float), index=bars.index)
+
+    # --- Contexto diario y VIX, propagado a las barras de cada sesión ---
+    at_open, at_close = _daily_context(daily, market)
+    prev = at_close.shift(1)  # cierre de d-1: disponible en toda la sesión d
+
+    def to_bars(s: pd.Series) -> pd.Series:
+        return pd.Series(s.reindex(sess).to_numpy(), index=bars.index)
+
+    for col in at_open.columns:
+        feat[col] = to_bars(at_open[col])
+    for col in prev.columns:
+        if not col.startswith("_"):
+            feat[col] = to_bars(prev[col])
+    for k in (50, 200):
+        feat[f"ma_dist_{k}d"] = close / to_bars(prev[f"_ma_{k}"]) - 1.0
+
+    groups = dict(EXTENDED_FEATURE_GROUPS)
+    if market is None:
+        groups.pop("VIX")
+    names = [f for g in groups.values() for f in g]
+    out = pd.DataFrame({name: feat[name] for name in names}, index=bars.index)
+    out = out.replace([np.inf, -np.inf], np.nan)
+    for col in EXT_LOG_COLS:
+        out[col] = np.log(out[col].clip(lower=_EPS))
+    return out
 
 
 def forward_log_vol_target(
@@ -330,20 +735,37 @@ class BarExperimentFactory:
         Barras base OHLCV (p. ej. 5 minutos, con o sin horario extendido).
     base_minutes : int
         Minutos de la barra base.
+    log_features : bool
+        Si es ``False`` las 13 features originales positivas no se comprimen
+        en log (las ampliadas de :data:`EXT_LOG_COLS` van siempre en log).
+    market : pd.DataFrame | None
+        Cierres diarios del VIX (:data:`VIX_COLUMNS`); ``None`` omite el
+        grupo ``"VIX"`` de las features ampliadas.
     """
 
-    def __init__(self, df_base: pd.DataFrame, base_minutes: int = 5) -> None:
+    def __init__(
+        self,
+        df_base: pd.DataFrame,
+        base_minutes: int = 5,
+        log_features: bool = True,
+        market: pd.DataFrame | None = None,
+    ) -> None:
         self.base_minutes = int(base_minutes)
+        self.log_features = bool(log_features)
+        self.market = market
         self.df_base = filter_regular_session(validate_ohlcv(df_base))
         self.daily = aggregate_intraday_to_daily(self.df_base, regular_session=False)
         self.daily_features = compute_volatility_features_from_intraday_daily(self.daily)
         self._bars: dict[int, tuple[pd.DataFrame, pd.DataFrame]] = {}
 
     def bars(self, bar_minutes: int) -> tuple[pd.DataFrame, pd.DataFrame]:
-        """Barras y features para ``bar_minutes`` (cacheadas)."""
+        """Barras y features (originales + ampliadas) para ``bar_minutes`` (cacheadas)."""
         if bar_minutes not in self._bars:
             bars = resample_session_bars(self.df_base, bar_minutes, self.base_minutes)
-            feat = compute_bar_features(bars, bars_per_session(bar_minutes))
+            b = bars_per_session(bar_minutes)
+            base = compute_bar_features(bars, b, self.log_features)
+            ext = compute_extended_bar_features(bars, b, self.daily, self.market)
+            feat = pd.concat([base, ext], axis=1)
             self._bars[bar_minutes] = (bars, feat)
         return self._bars[bar_minutes]
 
@@ -399,8 +821,18 @@ class BarExperimentFactory:
         L = int(lookback_days) * b
         bars, feat = self.bars(bar_minutes)
 
+        missing = [f for f in features if f not in feat.columns]
+        if missing:
+            raise ValueError(
+                f"Features desconocidas o no disponibles (¿falta 'market'?): {missing}"
+            )
+        if isinstance(pca_components, int) and pca_components > len(features):
+            raise ValueError(
+                f"pca_components={pca_components} supera las {len(features)} features."
+            )
+
         # --- Warm-up: se descartan las barras iniciales con NaN ---
-        Xdf = feat[features]
+        Xdf = feat[list(features)]
         valid = Xdf.notna().all(axis=1).to_numpy()
         if not valid.any():
             raise ValueError("No hay barras con todas las features definidas.")

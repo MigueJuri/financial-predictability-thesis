@@ -263,7 +263,7 @@ def summarize_returns(
 def run_vol_timing_backtest(
     ret: np.ndarray,
     pred_vol: np.ndarray,
-    sigma_bar: float,
+    sigma_bar: float | np.ndarray,
     cost_bps: float = 5.0,
     periods_per_year: float = 252.0,
     bars_per_day: int = 1,
@@ -271,8 +271,14 @@ def run_vol_timing_backtest(
     ret_warmup: np.ndarray | None = None,
     rf_annual: float = 0.0,
     rebalance_every: int = 1,
+    momentum: bool = True,
 ) -> dict[str, Any]:
     """Estrategia de vol-timing sobre una señal de momentum.
+
+    Con ``momentum=False`` no hay señal direccional: la señal es ``+1``
+    siempre (siempre comprado) y la posición queda
+    ``clip(1 / (σ̂/σ̄), 0, 1)``.  Entonces ``ret_base`` coincide con
+    ``ret_bh`` y ``mom_window``/``ret_warmup`` se ignoran.
 
     La señal base es el signo del retorno medio de las últimas
     ``mom_window`` sesiones (``mom_window * bars_per_day`` barras en datos
@@ -295,8 +301,13 @@ def run_vol_timing_backtest(
         retornos simples (``expm1``).
     pred_vol : np.ndarray
         Volatilidad predicha.
-    sigma_bar : float
-        Volatilidad de referencia (mediana del train, en espacio sigma).
+    sigma_bar : float | np.ndarray
+        Volatilidad de referencia en espacio sigma.  Un escalar es una
+        referencia fija (p. ej. la mediana del train).  Un arreglo con un
+        valor por periodo de ``ret`` es una referencia móvil que el llamador
+        debe haber calculado con información hasta ``t-1`` (p. ej. mediana
+        rodante con ``shift(1)``); con ``rebalance_every > 1`` se toma el
+        valor del inicio de cada bloque.
     cost_bps : float
         Costo de transacción unilateral en puntos base.
     periods_per_year : float
@@ -319,6 +330,9 @@ def run_vol_timing_backtest(
         ``len(pred_vol) == ceil(len(ret) / H)``; el signo del momentum y
         la escala se fijan al inicio de cada bloque (con información hasta
         el periodo anterior) y se mantienen durante el bloque.
+    momentum : bool
+        Si es ``True`` (por defecto) la señal es el signo del momentum.  Si
+        es ``False`` la señal es ``+1`` (siempre comprado).
 
     Returns
     -------
@@ -346,25 +360,37 @@ def run_vol_timing_backtest(
     # Señal de momentum: media móvil de los retornos con desplazamiento de una
     # barra, de modo que la posición de ``t`` use sólo información de ``t-1``
     # o anterior.  Los ``NaN`` del warm-up se tratan explícitamente (flat).
-    mom_win = mom_window * bars_per_day
-    if ret_warmup is None:
-        mom_win = min(mom_win, max(1, n // 4))
-        warm = np.empty(0, dtype=float)
+    if momentum:
+        mom_win = mom_window * bars_per_day
+        if ret_warmup is None:
+            mom_win = min(mom_win, max(1, n // 4))
+            warm = np.empty(0, dtype=float)
+        else:
+            warm = np.asarray(ret_warmup, dtype=float)[-mom_win:]
+        mom = (
+            pd.Series(np.r_[warm, ret_arr])
+            .rolling(mom_win, min_periods=min(5, mom_win))
+            .mean()
+            .shift(1)
+            .iloc[len(warm) :]
+        )
+        sig = np.sign(mom.fillna(0.0).to_numpy())
+        if H > 1:
+            # La señal se decide al inicio de cada bloque y se mantiene.
+            sig = np.repeat(sig[::H], H)[:n]
     else:
-        warm = np.asarray(ret_warmup, dtype=float)[-mom_win:]
-    mom = (
-        pd.Series(np.r_[warm, ret_arr])
-        .rolling(mom_win, min_periods=min(5, mom_win))
-        .mean()
-        .shift(1)
-        .iloc[len(warm) :]
-    )
-    sig = np.sign(mom.fillna(0.0).to_numpy())
-    if H > 1:
-        # La señal se decide al inicio de cada bloque y se mantiene.
-        sig = np.repeat(sig[::H], H)[:n]
+        sig = np.ones(n, dtype=float)
 
-    vol_scale = pred_vol / sigma_bar
+    sb = np.asarray(sigma_bar, dtype=float)
+    if sb.ndim == 0:
+        sb_t: np.ndarray | float = float(sb)
+    else:
+        if len(sb) < n:
+            raise ValueError(
+                f"sigma_bar tiene {len(sb)} valores; se esperan al menos {n}."
+            )
+        sb_t = sb[:n] if H == 1 else np.repeat(sb[:n][::H], H)[:n]
+    vol_scale = pred_vol / sb_t
 
     pos_vol = np.clip(sig / (vol_scale + 1e-8), -1.0, 1.0)
     pos_base = np.clip(sig, -1.0, 1.0)
@@ -409,11 +435,33 @@ def run_vol_timing_backtest(
     }
 
 
+def decay_func(x: np.ndarray, A: float, lam: float, C: float) -> np.ndarray:
+    """Exponencial decreciente ``A exp(-lam x) + C``."""
+    return A * np.exp(-lam * x) + C
+
+
+def fit_decay(x: np.ndarray, y: np.ndarray) -> np.ndarray | None:
+    """Ajusta ``A exp(-lam x) + C``; devuelve ``(A, lam, C)`` o ``None``."""
+    try:
+        popt, _ = curve_fit(
+            decay_func,
+            x,
+            y,
+            p0=[y.max() - y.min(), 0.1, y.min()],
+            bounds=([0, 0, -np.inf], [np.inf, np.inf, np.inf]),
+            maxfev=5000,
+        )
+    except (RuntimeError, ValueError):
+        return None
+    return popt
+
+
 def calculate_adaptability(
     y_true: np.ndarray,
     y_pred: np.ndarray,
     horizon: int = 15,
     threshold: float = 2.0,
+    start: int = 1,
 ) -> tuple[np.ndarray, float]:
     """Curva de decaimiento del Event-MAE tras shocks de volatilidad.
 
@@ -431,6 +479,9 @@ def calculate_adaptability(
         Días post-shock a analizar.
     threshold : float
         Umbral de desviaciones estándar para definir un shock.
+    start : int
+        Primer día post-shock de la curva (0 = día del shock).  La curva
+        cubre los días ``start, ..., horizon``.
 
     Returns
     -------
@@ -452,30 +503,17 @@ def calculate_adaptability(
     matrices = []
     for idx in shock_indices:
         if idx + horizon < len(y_true):
-            matrices.append(error[idx + 1 : idx + horizon + 1])
+            matrices.append(error[idx + start : idx + horizon + 1])
 
     if not matrices:
-        return np.zeros(horizon), np.nan
+        return np.zeros(horizon - start + 1), np.nan
 
     mean_mae = np.mean(matrices, axis=0)
 
-    def decay_func(x: np.ndarray, A: float, lam: float, C: float) -> np.ndarray:
-        return A * np.exp(-lam * x) + C
-
-    x_data = np.arange(1, horizon + 1)
-    try:
-        p0 = [mean_mae.max() - mean_mae.min(), 0.1, mean_mae.min()]
-        popt, _ = curve_fit(
-            decay_func,
-            x_data,
-            mean_mae,
-            p0=p0,
-            bounds=([0, 0, -np.inf], [np.inf, np.inf, np.inf]),
-            maxfev=5000,
-        )
-        lam = popt[1]
-        half_life = np.log(2) / lam if lam > 1e-6 else np.nan
-    except (RuntimeError, ValueError):
-        half_life = np.nan
+    x_data = np.arange(start, horizon + 1)
+    popt = fit_decay(x_data, mean_mae)
+    half_life = np.nan
+    if popt is not None and popt[1] > 1e-6:
+        half_life = np.log(2) / popt[1]
 
     return mean_mae, float(half_life)

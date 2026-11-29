@@ -11,9 +11,13 @@ import pandas as pd
 import pytest
 
 from thesis.volatility_bars import (
+    ALL_BAR_FEATURES,
+    BASE_FEATURES,
+    EXTENDED_FEATURES,
     BarExperimentFactory,
     bars_per_session,
     compute_bar_features,
+    compute_extended_bar_features,
     forward_log_vol_target,
     make_bar_sequences,
     resample_session_bars,
@@ -240,3 +244,114 @@ def test_experiment_scaler_uses_train_only(factory) -> None:
     n_train_bars = int((exp["bar_index"] < pd.Timestamp("2019-05-01")).sum())
     X_tr = exp["X"][:n_train_bars]
     np.testing.assert_allclose(X_tr.mean(axis=0), 0.0, atol=1e-4)
+
+
+# --- Features ampliadas ---------------------------------------------------
+
+
+def make_market(df: pd.DataFrame, seed: int = 1) -> pd.DataFrame:
+    """VIX sintético diario para las sesiones de ``df``."""
+    days = pd.DatetimeIndex(df.index.normalize().unique())
+    rng = np.random.default_rng(seed)
+    vix = 15.0 * np.exp(np.cumsum(rng.normal(0.0, 0.05, len(days))))
+    return pd.DataFrame(
+        {"vix": vix, "vix9d": 0.95 * vix, "vix3m": 1.05 * vix}, index=days
+    )
+
+
+def test_base_features_constant_matches_tests() -> None:
+    assert list(BASE_FEATURES) == FEATURES
+    assert len(set(ALL_BAR_FEATURES)) == len(ALL_BAR_FEATURES)
+
+
+@pytest.mark.parametrize("bar_minutes", [15, 65, 390])
+def test_bar_measures_sum_to_daily(bar_minutes: int) -> None:
+    df = make_5min(5)
+    bars = resample_session_bars(df, bar_minutes)
+    np.testing.assert_allclose(
+        bars["rsp_bar"] + bars["rsn_bar"], bars["rv_bar"], rtol=1e-12
+    )
+    rth = df.between_time("09:30", "16:00", inclusive="left")
+    day = pd.Series(rth.index.normalize(), index=rth.index)
+    r = np.log(rth["Close"] / rth["Close"].shift(1)).mask(day.ne(day.shift(1)))
+    bp = (np.pi / 2) * (r.abs() * r.abs().shift(1)).groupby(day).sum()
+    r4 = (r**4).groupby(day).sum()
+    by_day = bars.groupby("session")
+    np.testing.assert_allclose(by_day["bpv_bar"].sum(), bp, rtol=1e-10)
+    np.testing.assert_allclose(by_day["r4_bar"].sum(), r4, rtol=1e-10)
+    assert (by_day["n_ret"].sum() == 77).all()
+
+
+def test_extended_features_shape_and_finite() -> None:
+    df = make_5min(300, extended=False)
+    bars = resample_session_bars(df, 65)
+    daily = aggregate_intraday_to_daily(df)
+    ext = compute_extended_bar_features(bars, 6, daily, make_market(df))
+    assert list(ext.columns) == list(EXTENDED_FEATURES)
+    assert np.isfinite(ext.to_numpy()[~np.isnan(ext.to_numpy())]).all()
+    # Tras el warm-up (~253 sesiones) no quedan NaN.
+    assert ext.iloc[-6 * 40 :].notna().all().all()
+    # En el cierre, rv_1d es la RV intradía de la sesión.
+    close = ext.groupby(bars["session"].to_numpy()).tail(1)
+    np.testing.assert_allclose(
+        np.exp(close["rv_1d"].to_numpy()), daily["rv_intraday"].to_numpy(), rtol=1e-8
+    )
+    no_vix = compute_extended_bar_features(bars, 6, daily, None)
+    assert "vix" not in no_vix and "rv_252d" in no_vix
+
+
+def test_extended_features_are_causal() -> None:
+    df = make_5min(60)
+    market = make_market(df)
+    bars = resample_session_bars(df, 30)
+    full = compute_extended_bar_features(
+        bars, 13, aggregate_intraday_to_daily(df), market
+    )
+    cut = full.index[13 * 45 + 5]
+    end = cut + pd.Timedelta(minutes=25)
+    part_df = df.loc[:end]
+    partial = compute_extended_bar_features(
+        resample_session_bars(part_df, 30),
+        13,
+        aggregate_intraday_to_daily(part_df),
+        market.loc[: cut.normalize()],
+    )
+    pd.testing.assert_frame_equal(full.loc[:cut], partial, check_freq=False)
+
+
+def test_vix_features_use_previous_session() -> None:
+    df = make_5min(30)
+    market = make_market(df)
+    bars = resample_session_bars(df, 65)
+    ext = compute_extended_bar_features(bars, 6, aggregate_intraday_to_daily(df), market)
+    sessions = market.index
+    for i in (5, 17):
+        rows = ext[bars["session"] == sessions[i]]
+        np.testing.assert_allclose(rows["vix"], np.log(market["vix"].iloc[i - 1]))
+        np.testing.assert_allclose(
+            rows["vix_slope"],
+            np.log(market["vix3m"].iloc[i - 1] / market["vix"].iloc[i - 1]),
+        )
+
+
+def test_factory_builds_with_all_features_and_fixed_pca() -> None:
+    df = make_5min(420, extended=False)
+    fac = BarExperimentFactory(df, market=make_market(df))
+    exp = fac.build(
+        bar_minutes=65,
+        horizon=1,
+        lookback_days=2,
+        features=list(ALL_BAR_FEATURES),
+        train_end="2019-12-31",
+        val_end="2020-04-30",
+        pca_components=20,
+        seed=0,
+    )
+    assert exp["X"].shape[1] == 20
+    assert not np.isnan(exp["X"]).any()
+    with pytest.raises(ValueError, match="no disponibles"):
+        BarExperimentFactory(df).build(
+            bar_minutes=65, horizon=1, lookback_days=2,
+            features=list(ALL_BAR_FEATURES), train_end="2019-12-31",
+            val_end="2020-04-30",
+        )
