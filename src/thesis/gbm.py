@@ -144,14 +144,16 @@ def gbm_density_grid(
     t_grid: Any,
     n_bins: int = 200,
     normalize: str = "level",
+    tail: float = 0.005,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Densidad lognormal de ``S_t`` en una grilla de precios y tiempos.
 
     Es el **cómputo puro** del mapa de calor: el enmascarado fuera de la banda
     del 95 % y el ``pcolormesh`` viven en el cuaderno.
 
-    La grilla de precios cubre el rango entre los cuantiles 0.5 % y 99.5 % de
-    la distribución lognormal en todos los instantes.  Cada **nivel de
+    La grilla de precios cubre el rango entre los cuantiles ``tail`` y
+    ``1 - tail`` (por defecto 0.5 % y 99.5 %) de la distribución lognormal en
+    todos los instantes.  Cada **nivel de
     precio** se normaliza por su densidad máxima a lo largo del tiempo
     (densidad **relativa** por fila).  El instante ``t = 0`` es una delta de
     Dirac: se excluye del normalizador (su pico no es comparable con el resto
@@ -179,6 +181,8 @@ def gbm_density_grid(
         raise ValueError("sigma debe ser no negativo")
     if n_bins < 2:
         raise ValueError("n_bins debe ser al menos 2")
+    if not 0.0 < tail < 0.5:
+        raise ValueError("tail debe estar en (0, 0.5)")
     if normalize not in ("level", "time"):
         raise ValueError("normalize debe ser 'level' o 'time'")
 
@@ -191,8 +195,8 @@ def gbm_density_grid(
     # En t = 0 la densidad es una delta de Dirac: se evita la división por cero.
     sigma_t = np.where(sigma_t <= 0.0, 1e-8, sigma_t)
 
-    lower = float(stats.norm.ppf(0.005, loc=mu_t, scale=sigma_t).min())
-    upper = float(stats.norm.ppf(0.995, loc=mu_t, scale=sigma_t).max())
+    lower = float(stats.norm.ppf(tail, loc=mu_t, scale=sigma_t).min())
+    upper = float(stats.norm.ppf(1.0 - tail, loc=mu_t, scale=sigma_t).max())
     log_grid = np.linspace(lower, upper, int(n_bins))
 
     density = stats.norm.pdf(

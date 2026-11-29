@@ -148,7 +148,11 @@ CONFIG: dict[str, Any] = {
     # --- Ventana móvil (etapa 6) ---
     "rolling_window": 60,
     # --- Bandas y grilla del fan chart (etapa 4) ---
-    "band_levels": BAND_LEVELS,
+    "band_levels": (*BAND_LEVELS, 0.001, 0.999),
+    # Cuantil extremo hasta el que se dibuja el cono (percentil 99.9 %, simétrico).
+    "cone_tail": 0.001,
+    # Límites del eje Y (precio, USD): se fijan para que el cono más ancho no alargue la figura.
+    "ylim": (19.1, 1876),
     "n_price_bins": 200,
     # --- Figuras (tamaño: ancho W del estilo de la tesis) ---
     "save_figures": True,
@@ -256,16 +260,21 @@ log_grid, density = gbm_density_grid(
     t_grid,
     n_bins=CONFIG["n_price_bins"],
     normalize="time",
+    tail=CONFIG["cone_tail"],
 )
 
-# Enmascara fuera de la banda central del 95 % (densidad: n_bins precios x n_t instantes).
-outside_95 = (log_grid[:, None] < np.log(bands[0.025])[None, :]) | (
-    log_grid[:, None] > np.log(bands[0.975])[None, :]
+# Enmascara fuera de la banda central del 99.8 % (percentiles 0.1 y 99.9).
+tail = CONFIG["cone_tail"]
+outside_cone = (log_grid[:, None] < np.log(bands[tail])[None, :]) | (
+    log_grid[:, None] > np.log(bands[1.0 - tail])[None, :]
 )
-density_masked = ma.masked_where(outside_95, density)
+density_masked = ma.masked_where(outside_cone, density)
 
-# Tramo claro de la paleta (0.03-0.55): el cono no debe competir con la línea de precio.
-cmap = mcolors.ListedColormap(pal.CMAP_SEQ(np.linspace(0.03, 0.55, 256)))
+# Tramo claro de la paleta (0.03-0.55); la opacidad crece con la densidad, de modo que
+# los bordes del cono se funden con el fondo.
+_rgba = pal.CMAP_SEQ(np.linspace(0.03, 0.55, 256))
+_rgba[:, 3] = 0.85 * np.clip(np.linspace(0, 1, 256) / 0.25, 0, 1)
+cmap = mcolors.ListedColormap(_rgba)
 cmap.set_bad(alpha=0)
 
 fig_fan, ax = plt.subplots()
@@ -276,7 +285,9 @@ mesh = ax.pcolormesh(
     density_masked,
     cmap=cmap,
     shading="gouraud",
-    alpha=0.85,
+    vmin=0,
+    vmax=1,
+    rasterized=True,  # el PDF vectorial descarta la opacidad del sombreado gouraud
     zorder=1,
 )
 fig_fan.colorbar(mesh, ax=ax, label="Densidad relativa al máximo de cada fecha")
@@ -312,6 +323,7 @@ formatter = mticker.ScalarFormatter()
 formatter.set_scientific(False)
 ax.yaxis.set_major_formatter(formatter)
 ax.set_xlim(price.index[0], price.index[-1])
+ax.set_ylim(*CONFIG["ylim"])
 ax.set_ylabel("Precio (USD, log)")
 ax.set_xlabel("Fecha")
 ax.legend(loc="upper left")
