@@ -9,6 +9,7 @@
 # ``figures/esquema_momentum_pearson/momentum_pearson.pdf``.
 
 # %%
+import sys
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -17,6 +18,10 @@ from matplotlib.patches import Rectangle
 
 _HERE = Path(__file__).resolve().parent if "__file__" in globals() else Path.cwd()
 _ROOT = next(p for p in (_HERE, *_HERE.parents) if (p / "styles").is_dir())
+if str(_ROOT / "src") not in sys.path:
+    sys.path.insert(0, str(_ROOT / "src"))
+
+from thesis import palette as pal
 
 #: Estilo de la tesis (155 mm, 12 pt, usetex); re-ejecutar tras editarlo.
 STYLE = _ROOT / "styles" / "thesis.mplstyle"
@@ -115,7 +120,7 @@ with plt.rc_context(DIAGRAM_RC):
     ax3.scatter(M[sub], F[sub], s=4, alpha=0.45, color="#555", edgecolor="none")
     b, a = np.polyfit(M, F, 1)
     xx = np.array([M.min(), M.max()])
-    ax3.plot(xx, a + b * xx, color="crimson", lw=1.5)
+    ax3.plot(xx, a + b * xx, color=pal.ROSE, lw=1.5)
     ax3.axhline(F.mean(), color="gray", lw=0.6, ls=":")
     ax3.axvline(M.mean(), color="gray", lw=0.6, ls=":")
     ax3.set_xlabel(r"$M_t(\tau_p)$")
