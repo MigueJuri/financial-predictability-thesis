@@ -511,6 +511,22 @@ metrics_df.columns = [
 metrics_df = metrics_df.reset_index().rename(columns={"variante": "model"})
 
 # %%
+# ## Evolución temporal de 1/PER
+#
+# Serie diaria de 1/PER en % anual (un día de retraso), con la referencia
+# PER = 20 (5 %).
+
+fig, ax = plt.subplots(figsize=(W, 0.45 * W))
+ax.plot(ey_pct_shifted.index, ey_pct_shifted, color=pal.BLUE, lw=1.0)
+ax.axhline(100.0 / PE_REFERENCE, color=pal.GREY, lw=0.8, ls="--")
+ax.set_xlabel("Fecha")
+ax.set_ylabel(r"1/PER (\% anual)")
+ax.xaxis.set_major_locator(mdates.YearLocator(5))
+ax.xaxis.set_major_formatter(mdates.DateFormatter("%Y"))
+fig.savefig(FIG_DIR / "per_spy_ey_timeseries.pdf")
+plt.show()
+
+# %%
 
 # %%
 # ## Publicación de métricas en el ledger
