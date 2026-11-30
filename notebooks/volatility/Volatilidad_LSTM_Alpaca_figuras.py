@@ -279,7 +279,7 @@ if __name__ == "__main__":
 
     # 4. Curvas de capital del vol-timing
     fig, ax = plt.subplots()
-    for name in ("Buy & Hold", "LSTM", "HAR-RV"):
+    for name in ("Buy & Hold", "LSTM"):
         color, ls, _ = style[name]
         sr = bt_df.loc[
             bt_df["strategy"].isin([name, f"Vol ({name})"]), "sharpe"
