@@ -64,6 +64,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from thesis import palette as pal
 from thesis.config import DATA_DIR, END, START, TICKER, TRADING_DAYS
 from thesis.market_data import load_single_price
 from thesis.plotting import plot_feature_boxplots
@@ -258,33 +259,28 @@ print(corr_table.pivot(index="tau_f", columns="variante", values="spearman").rou
 # (outliers y fechado).  El shift mide la sensibilidad al fechado
 # "as-of" y el log la sensibilidad a los outliers.
 
+_LINESTYLES = ["-", "-", "-", "-", "--", ":"]
 STYLES = {
-    "PER (nivel)": {"color": "C0", "ls": "-"},
-    "PER (nivel, shift 1d)": {"color": "C1", "ls": "-"},
-    "log(PER)": {"color": "C2", "ls": "-"},
-    "log(PER, shift 1d)": {"color": "C3", "ls": "-"},
-    "1/PER (earnings yield)": {"color": "C4", "ls": "--"},
-    "PER (lag 1 mes)": {"color": "C5", "ls": ":"},
+    name: {"color": color, "ls": ls}
+    for name, color, ls in zip(VARIANTS, pal.categorical(len(VARIANTS)), _LINESTYLES)
 }
 
-fig, axes = plt.subplots(1, 2, figsize=(W, 0.7 * W), sharex=True)
+fig, axes = plt.subplots(1, 2, figsize=(W, 0.85 * W), sharex=True, layout="constrained")
 for name, style in STYLES.items():
     sub = corr_table[corr_table["variante"] == name].sort_values("tau_f")
     for ax, method in zip(axes, ["pearson", "spearman"]):
         ax.plot(
             sub["tau_f_años"], sub[method],
-            marker="o", markersize=3.5, linewidth=1.4, label=name, **style,
+            marker="o", markersize=3, label=name, **style,
         )
 
 for ax, ylabel in zip(axes, ["Correlación de Pearson", "Correlación de Spearman"]):
-    ax.axhline(0, color="gray", lw=0.8, ls="--")
+    ax.axhline(0, color=pal.GREY, lw=0.8, ls="--")
     ax.set_xlabel(r"$\tau_f$ (años)")
     ax.set_ylabel(ylabel)
-    # Se etiquetan los horizontes desde 3 meses: 2 y 3 meses (0.17 y 0.25
-    # años) se solapan en el eje.
-    ticks = [t for t in TAU_F if t > 42]
-    ax.set_xticks([t / TRADING_DAYS for t in ticks])
-    ax.set_xticklabels([f"{t / TRADING_DAYS:.2f}".rstrip("0").rstrip(".") for t in ticks])
+    # Pocas marcas enteras (años): con las 14 etiquetas los números se pisan.
+    ax.set_xticks([0.5, 1, 2, 3, 4])
+    ax.set_xticklabels(["0.5", "1", "2", "3", "4"])
 axes[0].set_title(r"PER $\to$ retorno futuro: Pearson")
 axes[1].set_title(r"PER $\to$ retorno futuro: Spearman")
 # Leyenda común bajo los paneles: dentro de cada panel no cabe a 12 pt.
@@ -329,19 +325,28 @@ print(
 
 PE_REFERENCE = 20.0
 log_pe_rel_shifted = np.log(pe_daily_shifted / PE_REFERENCE)
+#: 1/PER con un día de retraso, en % anual (PER = 20 <=> 5 %).
+ey_pct_shifted = 100.0 * earnings_yield.shift(1)
+
+#: Horizontes mostrados en las grillas (2 filas x 3 columnas; 5 paneles, legibles a 12 pt).
+TAU_GRID = [126, 252, 504, 756, 1008]  # 0.5, 1, 2, 3 y 4 años
+fwd_grid = {tau: forward_return(log_price, tau) for tau in TAU_GRID}
 
 
 def plot_pe_scatter_grid(
     feature: pd.Series,
     fwd_by_tau: dict[int, pd.Series],
     taus: list[int],
+    xlabel: str,
+    vline: float,
     ncols: int = 3,
     figsize: tuple[float, float] | None = None,
 ) -> plt.Figure:
-    """Scatter PER (eje X) × retorno futuro (eje Y) coloreado por fecha."""
+    """Scatter característica (eje X) × retorno futuro (eje Y) coloreado por fecha."""
     nrows = int(np.ceil(len(taus) / ncols))
     fig, axes = plt.subplots(
-        nrows, ncols, figsize=figsize or (W, 0.65 * W), squeeze=False,
+        nrows, ncols, figsize=figsize or (W, 0.8 * W), squeeze=False,
+        sharex=True, sharey=True, layout="constrained",
     )
     flat = axes.ravel()
 
@@ -352,8 +357,7 @@ def plot_pe_scatter_grid(
         for tau in taus
     ]
     if any(frame.empty for frame in frames):
-        print("No hay datos comunes entre el PER y el retorno futuro.")
-        return
+        raise ValueError("No hay datos comunes entre la característica y el retorno futuro.")
 
     vmin = mdates.date2num(min(frame.index.min() for frame in frames))
     vmax = mdates.date2num(max(frame.index.max() for frame in frames))
@@ -363,26 +367,56 @@ def plot_pe_scatter_grid(
         scatter = ax.scatter(
             data["f"], data["y"],
             c=mdates.date2num(data.index), cmap="thesis_time",
-            vmin=vmin, vmax=vmax, s=2, alpha=0.6,
+            vmin=vmin, vmax=vmax, s=2, alpha=0.6, rasterized=True,
         )
-        ax.axhline(0, color="black", lw=0.8, alpha=0.6)
-        ax.axvline(0, color="gray", lw=0.8, ls="--", alpha=0.8)  # PER = 20
-        ax.set_title(rf"$\tau_f$={tau} sesiones ({tau / TRADING_DAYS:.1f} años)")
-        ax.set_xlabel(rf"$\log(\mathrm{{PER}}/{PE_REFERENCE:.0f})$")
+        ax.axhline(0, color=pal.INK, lw=0.8, alpha=0.6)
+        ax.axvline(vline, color=pal.GREY, lw=0.8, ls="--")  # PER = 20
+        ax.set_title(rf"$\tau_f$ = {tau / TRADING_DAYS:.1f} años")
+    for ax in axes[-1]:
+        ax.set_xlabel(xlabel)
+    for ax in axes[:, 0]:
         ax.set_ylabel("Retorno futuro")
 
     for ax in flat[len(taus):]:
         ax.set_visible(False)
+    # La columna cuyo panel inferior está oculto conserva su eje X propio.
+    for ax in flat[len(taus) - ncols:len(taus)]:
+        ax.tick_params(labelbottom=True)
+        ax.set_xlabel(xlabel)
 
-    cbar = fig.colorbar(scatter, ax=axes, fraction=0.025, pad=0.02)
+    cbar = fig.colorbar(scatter, ax=axes, fraction=0.03, aspect=35, pad=0.02)
     cbar.ax.yaxis.set_major_formatter(mdates.DateFormatter("%Y"))
     cbar.set_label("Fecha")
     return fig
 
 
-fig = plot_pe_scatter_grid(log_pe_rel_shifted, fwd_by_tau, TAU_F)
+fig = plot_pe_scatter_grid(
+    log_pe_rel_shifted, fwd_grid, TAU_GRID,
+    xlabel=rf"$\log(\mathrm{{PER}}/{PE_REFERENCE:.0f})$", vline=0.0,
+)
 fig.savefig(FIG_DIR / "per_spy_scatter_grid.pdf")
 plt.show()
+
+# %%
+# ## Análisis para 1/PER (earnings yield)
+#
+# Mismo análisis con ``1/PER`` en % anual (un día de retraso).  La línea
+# vertical marca 5 % (PER = 20).  Es la transformación sin outliers de cola
+# superior: PER alto <=> yield cercano a 0.  La relación esperada es de
+# signo **positivo** (yield alto => retorno futuro alto).
+
+fig = plot_pe_scatter_grid(
+    ey_pct_shifted, fwd_grid, TAU_GRID,
+    xlabel=r"$1/\mathrm{PER}$ (\% anual)", vline=100.0 / PE_REFERENCE,
+)
+fig.savefig(FIG_DIR / "per_spy_ey_scatter_grid.pdf")
+plt.show()
+
+ey_rows = corr_table[corr_table["variante"] == "1/PER (earnings yield)"]
+print("1/PER — correlaciones por esquema de muestreo")
+print(ey_rows[["tau_f", "n", "pearson", "spearman", "n_sub", "pearson_sub",
+               "spearman_sub", "n_m", "pearson_m", "spearman_m"]]
+      .set_index("tau_f").round(3).to_string())
 
 # %%
 # ## Boxplots del retorno futuro por bins del PER
@@ -404,6 +438,20 @@ for tau_f in (126, 504):
     plt.gcf().savefig(FIG_DIR / f"per_spy_bins_boxplot_tau{tau_f}.pdf")
     print(f"Pearson (τ_f={tau_f} sesiones = {tau_f / TRADING_DAYS:.1f} años): "
           f"{pearson_corr:.3f}")
+
+# Mismos boxplots para 1/PER (% anual, un día de retraso).
+for tau_f in (126, 504):
+    pearson_corr = plot_feature_boxplots(
+        ey_pct_shifted, forward_return(log_price, tau_f),
+        n_quantiles=10,
+        x_axis="bins",
+        show_cumulative=True,
+        feature_name=r"$1/\mathrm{PER}$ (\% anual)",
+        target_name="Retorno futuro",
+        target_window=tau_f,
+    )
+    plt.gcf().savefig(FIG_DIR / f"per_spy_ey_bins_boxplot_tau{tau_f}.pdf")
+    print(f"1/PER Pearson (τ_f={tau_f}): {pearson_corr:.3f}")
 
 # %%
 # ## Nota sobre la interpretación
