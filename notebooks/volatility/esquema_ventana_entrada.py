@@ -3,6 +3,7 @@
 #
 # Esquema de la entrada de ambos modelos (Cap. de volatilidad): cada barra de
 # 30 minutos aporta un vector u_k con 20 componentes principales; la ventana
+# completa (no solo u_k) entra al modelo; la ventana
 # reúne las 13 barras de cada uno de los 13 días previos (169 vectores), es
 # decir, una matriz de 20 x 169.  Al cierre del día t predice y_t = ln sigma_{t+1}.
 # Se guarda en ``figures/esquema_ventana_entrada/ventana_entrada.pdf``.
@@ -109,33 +110,31 @@ def draw() -> plt.Figure:
     ax.plot([x0 + cw / 2] * 2, [y0 + h + 0.01, y0 + h + 0.34], color=EDGE,
             lw=0.5, ls=":")
 
-    # --- Zoom de u_k ---
-    zx, zy, zw, zh = x_end + 0.32, y0 + 0.08, 0.17, h - 0.16
-    ax.add_patch(Rectangle((zx, zy), zw, zh, facecolor=CUR, edgecolor=EDGE,
-                           lw=0.7, zorder=2, alpha=0.55))
-    for r in range(1, N_PC):
-        ax.plot([zx, zx + zw], [zy + r * zh / N_PC] * 2, color="white",
-                lw=0.35, zorder=3)
-    for yy, lab in [(zy + zh - zh / (2 * N_PC), r"$u_k^{(1)}$"),
-                    (zy + zh / 2, r"$\vdots$"),
-                    (zy + zh / (2 * N_PC), r"$u_k^{(20)}$")]:
-        ax.text(zx + zw + 0.05, yy, lab, ha="left", va="center", fontsize=9)
-    ax.plot([x_end, zx], [y0 + h, zy + zh], color=EDGE, lw=0.5, ls="--")
-    ax.plot([x_end, zx], [y0, zy], color=EDGE, lw=0.5, ls="--")
-    ax.text(zx + zw / 2, zy + zh + 0.06, r"$\mathbf{u}_k\in\mathbb{R}^{20}$",
-            ha="center", va="bottom", fontsize=10)
+    # Rótulo de la barra actual u_k.
+    ax.text(x_end + 0.04, y0 + h + 0.10, r"$\mathbf{u}_k$", ha="left",
+            va="bottom", fontsize=10)
+    ax.plot([x_end - cw / 2, x_end + 0.05], [y0 + h + 0.01, y0 + h + 0.10],
+            color=EDGE, lw=0.5, ls=":")
 
-    # --- Salida ---
-    ox = zx + zw + 0.78
+    # --- Toda la ventana entra al modelo ---
+    pad = 0.035
+    ax.add_patch(Rectangle((x0 - pad, y0 - pad), x_end - x0 + 2 * pad,
+                           h + 2 * pad, facecolor="none", edgecolor="#2F5580",
+                           lw=1.1, ls="--", zorder=5))
     oy = y0 + h / 2
-    ax.add_patch(FancyArrowPatch(
-        (zx + zw + 0.42, oy), (ox, oy),
-        arrowstyle="-|>,head_length=3.8,head_width=2.3",
-        color=EDGE, lw=0.9, mutation_scale=1.0, zorder=2))
+    arrow = dict(arrowstyle="-|>,head_length=3.8,head_width=2.3",
+                 color=EDGE, lw=0.9, mutation_scale=1.0, zorder=2)
+    bx0, bx1, bh = x_end + 0.25, x_end + 1.12, 0.55
+    ax.add_patch(FancyArrowPatch((x_end + pad, oy), (bx0, oy), **arrow))
+    ax.add_patch(Rectangle((bx0, oy - bh / 2), bx1 - bx0, bh,
+                           facecolor="#F2F2F2", edgecolor=EDGE, lw=0.8,
+                           zorder=2))
+    ax.text((bx0 + bx1) / 2, oy, "modelo", ha="center",
+            va="center", multialignment="center", fontsize=9, zorder=3)
+    ox = bx1 + 0.22
+    ax.add_patch(FancyArrowPatch((bx1, oy), (ox, oy), **arrow))
     ax.text(ox + 0.05, oy, r"$\hat y_t$", ha="left", va="center")
-    ax.text((zx + zw + 0.42 + ox) / 2, oy + 0.08, "modelo", ha="center",
-            va="bottom", fontsize=9)
-    ax.text(ox + 0.05, oy - 0.25, r"(día $t+1$)", ha="left", va="center",
+    ax.text(ox + 0.16, oy - 0.25, r"(día $t+1$)", ha="center", va="center",
             fontsize=9)
 
     # Flecha temporal: orden de lectura de la LSTM.
