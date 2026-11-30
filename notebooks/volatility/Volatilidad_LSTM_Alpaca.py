@@ -168,7 +168,7 @@ CONFIG: dict[str, Any] = {
     # Uno de cada ``train_stride`` orígenes de train (1 = todas las barras).
     "train_stride": 1,
     # Pérdida de la LSTM: "linex" (asimétrica, usa linex_b) o "mse".
-    "loss": "linex",
+    "loss": "mse",
     "linex_b": 0.5,
     # 13 base + ~90 ampliadas (con VIX); ver EXTENDED_FEATURE_GROUPS.
     "features": list(ALL_BAR_FEATURES),
@@ -485,7 +485,7 @@ def run_hpo(
     best.pop("linear_alpha", None)  # se vuelve a elegir en validación
 
     cols = [
-        "n_complete", "val_linex", "bar_minutes", "lookback_days",
+        "n_complete", "val_loss", "bar_minutes", "lookback_days",
         "hidden", "dropout", "lr", "batch_size", "skill_lstm", "skill_lineal",
         "r2_lstm", "r2_lineal", "r2_harrv", "sharpe_lstm", "n",
     ]

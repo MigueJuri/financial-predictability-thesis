@@ -53,14 +53,21 @@ from thesis.volatility_models import (
 #: Espacio de búsqueda por defecto.  Listas = categóricas; tuplas
 #: ``(lo, hi)`` = continuas (``lr`` y ``weight_decay`` en escala log).
 DEFAULT_SPACE: dict[str, Any] = {
-    # Deben dividir la sesión (390 min) y ser múltiplos de 5 min.
-    "bar_minutes": [15, 30, 65, 130, 195, 390],
-    "lookback_days": [1, 2, 3, 5, 8, 13],
-    "hidden": [3, 5, 7, 9, 11, 13],
-    "dropout": (0.0, 0.3),
-    "lr": (5e-5, 5e-4),
+    # Deben dividir la sesión (390 min) y ser múltiplos de 5 min.  15 min se
+    # descarta: 10-60x más lento por trial y nunca mejoró a 30 min.
+    "bar_minutes": [30, 65, 130, 195, 390],
+    # Los mejores trials usan 1 sesión; 13 solo costaba tiempo (sin mejora).
+    "lookback_days": [1, 2, 3, 4, 5, 8],
+    # Óptimos en 7 y 13 con meseta entre ambos: se amplía hacia arriba.
+    "hidden": [5, 7, 9, 11, 13, 16, 20, 24],
+    # El óptimo estaba pegado al tope previo (0.3).
+    "dropout": (0.1, 0.5),
+    # Óptimo ~1e-4; los extremos nunca ganaron.
+    "lr": (3e-5, 3e-4),
+    # Curva plana: se mantiene el rango.
     "weight_decay": (1e-6, 1e-3),
-    "batch_size": [16, 32, 64],
+    # Óptimo en 16 (borde inferior); 64 nunca ganó.
+    "batch_size": [8, 16, 32],
 }
 
 #: Parámetros de :data:`DEFAULT_SPACE` muestreados en escala logarítmica.
@@ -460,7 +467,7 @@ def summarize_hpo(studies: dict[int, Any]) -> pd.DataFrame:
     Returns
     -------
     pd.DataFrame
-        Una fila por horizonte: ``val_linex`` (objetivo), los parámetros
+        Una fila por horizonte: ``val_loss`` (objetivo), los parámetros
         del mejor trial y los atributos guardados (*skill*, R², Sharpe…).
     """
     import optuna
@@ -474,7 +481,7 @@ def summarize_hpo(studies: dict[int, Any]) -> pd.DataFrame:
         rows.append(
             {
                 "horizon": H,
-                "val_linex": best.value,
+                "val_loss": best.value,
                 "n_complete": len(complete),
                 **best.params,
                 **best.user_attrs,
