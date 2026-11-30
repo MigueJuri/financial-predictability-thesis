@@ -259,7 +259,7 @@ if __name__ == "__main__":
     ax_top.tick_params(labelbottom=False)
     ax_top.legend(loc="upper left", bbox_to_anchor=(0.08, 1.0))
 
-    ax_bottom.set_ylabel(r"$\sigma$ (\% anual)")
+    ax_bottom.set_ylabel(r"$\sigma_t$ (\% anual)")
     ax_bottom.set_xlabel("Fecha")
     ax_bottom.text(0.02, 0.85, "b", transform=ax_bottom.transAxes, ha="left", va="top")
 

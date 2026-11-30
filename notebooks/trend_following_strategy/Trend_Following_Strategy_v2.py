@@ -107,7 +107,7 @@ ax.scatter(bull.index, close.loc[bull.index], marker='^', color=pal.GREEN, s=36,
 ax.scatter(bear.index, close.loc[bear.index], marker='v', color=pal.ROSE, s=36,
            edgecolors='white', linewidths=0.5, zorder=5, label='Señal de venta')
 
-ax.set_ylabel('Precio (USD, escala log)')
+ax.set_ylabel('Precio (USD, log)')
 ax.set_yscale('log')
 ax.set_yticks([30, 50, 100, 200, 400, 600])
 ax.yaxis.set_major_formatter(plt.ScalarFormatter())
@@ -325,11 +325,12 @@ ax.plot(cum_strat.index, cum_strat,
         label=rf'Estrategia (SR: {sharpe_strat:.2f}, CAGR: {100 * ann_strat:.2f}\%)',
         lw=1.2, color=pal.ROSE)
 ax.plot(cum_bh.index, cum_bh,
-        label=rf'Comprar y mantener (SR: {sharpe_bh:.2f}, CAGR: {100 * ann_bh:.2f}\%)',
+        label=rf'Buy \& Hold (SR: {sharpe_bh:.2f}, CAGR: {100 * ann_bh:.2f}\%)',
         lw=1.0, color=pal.BLUE, alpha=0.7)
 ax.axhline(1.0, color='black', lw=0.6, ls=':')
 # ax.set_title('Equity Curves (no transaction costs)')
-ax.set_ylabel('Retorno acumulado')
+ax.set_xlabel('Fecha')
+ax.set_ylabel('Capital (inicial = 1)')
 ax.set_yscale('log')
 ax.legend(loc='upper left')
 fig.savefig(FIG_DIR / "trend_spy_equity_curves.pdf")

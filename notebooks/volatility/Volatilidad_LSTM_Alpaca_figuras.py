@@ -189,9 +189,7 @@ if __name__ == "__main__":
     print(lag.pivot(index="k", columns="model", values="corr").round(3).to_string())
 
     sq = {name: (y_true - p) ** 2 for name, p in models.items()}
-    cum = {
-        name: np.cumsum(sq["HAR-RV"] - sq[name]) for name in ("LSTM", "Lineal")
-    }
+    cum = {name: np.cumsum(sq[name]) for name in ("HAR-RV", "LSTM", "Lineal")}
     after = dates >= APRIL_2025
     for name, c in cum.items():
         i0 = np.argmax(after) - 1
@@ -229,9 +227,8 @@ if __name__ == "__main__":
     fig.savefig(FIG_DIR / "lstm_vol_alpaca_loss.pdf")
     plt.close(fig)
 
-    # 2. Error cuadrático acumulado frente al HAR-RV (σ anualizada, en %²)
+    # 2. Error cuadrático acumulado de cada modelo (σ anualizada, en %²)
     fig, ax = plt.subplots()
-    ax.axhline(0.0, color=pal.GRID, lw=0.8)
     for name, c in cum.items():
         color, ls, _ = style[name]
         ax.plot(dates, 1e4 * c, color=color, ls=ls, lw=1.3, label=name)
@@ -247,10 +244,10 @@ if __name__ == "__main__":
         color=pal.PURPLE,
     )
     ax.set_xlabel("Fecha")
-    ax.set_ylabel(r"$\sum (e^2_{\text{HAR}} - e^2_{\text{modelo}})$ [\%$^2$]")
+    ax.set_ylabel(r"$\sum e^2$ [\%$^2$]")
     ax.xaxis.set_major_locator(mdates.YearLocator())
     ax.xaxis.set_major_formatter(mdates.DateFormatter("%Y"))
-    ax.legend(loc="center left")
+    ax.legend(loc="upper left", bbox_to_anchor=(0.0, 0.88))
     fig.savefig(FIG_DIR / "lstm_vol_alpaca_cum_sqerr.pdf")
     plt.close(fig)
 
@@ -273,7 +270,7 @@ if __name__ == "__main__":
         color=pal.GRID,
     )
     ax.set_xticks(LAGS)
-    ax.set_xlabel(r"Rezago $k$ (sesiones)")
+    ax.set_xlabel(r"Rezago $k$ (días)")
     ax.set_ylabel(r"$\mathrm{corr}(\hat\sigma_{t},\, \sigma_{t+k})$")
     ax.legend(loc="lower left")
     fig.savefig(FIG_DIR / "lstm_vol_alpaca_lag_corr.pdf")

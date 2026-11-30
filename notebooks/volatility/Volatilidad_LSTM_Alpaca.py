@@ -1166,7 +1166,7 @@ if __name__ == "__main__":
         label=rf"Buy \& Hold (SR = {bt['sharpe_bh']:.2f})",
     )
     ax.set_xlabel("Fecha")
-    ax.set_ylabel("Retorno acumulado")
+    ax.set_ylabel("Capital (inicial = 1)")
     ax.legend(loc="upper left")
     fig.savefig(PLOT_PATHS["backtest"])
     plt.show()

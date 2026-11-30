@@ -603,7 +603,8 @@ if "bh_equity_A" in results.columns:
 #         label="Buy & Hold SPY",
 #     )
 plt.axhline(1.0, color="gray", linewidth=0.8, alpha=0.5)
-plt.ylabel("Curvas de capital")
+plt.xlabel("Fecha")
+plt.ylabel("Capital (inicial = 1)")
 # Ticks fijos: ``year_axis`` (que corre al guardar) solo reajusta ejes de fechas.
 _years = range(equity.index[0].year + 1, equity.index[-1].year + 1, 3)
 plt.xticks(

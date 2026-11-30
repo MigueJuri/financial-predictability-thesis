@@ -553,10 +553,10 @@ if __name__ == "__main__":
         ci_r,
         color=CONFIG["color_band"],
         alpha=0.7,
-        label=f"IC {1 - alpha:.0%}",
+        label=rf"IC {1 - alpha:.0%}".replace("%", r"\%"),
     )
     # ax_r.set_title(r"Retornos $x_t$")
-    ax_r.set_xlabel("Lag $k$ (días)")
+    ax_r.set_xlabel("Rezago $k$ (días)")
     ax_r.set_ylabel(r"$\rho_k$")
     ax_r.legend(loc="upper right")
 
@@ -580,10 +580,10 @@ if __name__ == "__main__":
         ci_sq,
         color=CONFIG["color_band"],
         alpha=0.7,
-        label=f"IC {1 - alpha:.0%}",
+        label=rf"IC {1 - alpha:.0%}".replace("%", r"\%"),
     )
     # ax_r2.set_title(r"Retornos al cuadrado $x_t^2$")
-    ax_r2.set_xlabel("Lag $k$ (días)")
+    ax_r2.set_xlabel("Rezago $k$ (días)")
     ax_r2.legend(loc="upper right")
     ax_r2.set_ylabel(r"$\rho_k$")
 
@@ -789,9 +789,10 @@ if __name__ == "__main__":
         color=CONFIG["color_high_vol"],
         alpha=0.6,
         linewidth=1.0,
-        label=f"Percentil {CONFIG['vol_quantile']:.0%} = {vol_threshold:.1%}",
+        label=f"Percentil {CONFIG['vol_quantile']:.0%} = {vol_threshold:.1%}".replace("%", r"\%"),
     )
-    ax_vol.set_ylabel(r"$\sigma$")
+    ax_vol.set_ylabel(r"$\sigma_t$ (\% anual)")
+    ax_vol.yaxis.set_major_formatter(mticker.PercentFormatter(1.0, decimals=0))
     # ax_vol.set_title(f"{CONFIG['ticker']}: precio y regímenes de alta volatilidad")
     ax_vol.legend(loc="upper left")
 
@@ -810,7 +811,7 @@ if __name__ == "__main__":
         color=CONFIG["color_high_vol"],
         alpha=0.18,
         interpolate=True,
-        label=rf"$\sigma_t$ > percentil {CONFIG['vol_quantile']:.0%}",
+        label=rf"$\sigma_t$ > percentil {CONFIG['vol_quantile']:.0%}".replace("%", r"\%"),
     )
     ax_price.set_ylabel("Precio (USD, log)")
     ax_price.set_xlabel("Fecha")
@@ -859,7 +860,8 @@ if __name__ == "__main__":
         ha="left",
     )
     ax_mean.axhline(0.0, color="black", linewidth=0.8, alpha=0.5)
-    ax_mean.set_ylabel(r"$\mu$")
+    ax_mean.set_ylabel(r"$\mu_t$ (\% anual)")
+    ax_mean.yaxis.set_major_formatter(mticker.PercentFormatter(1.0, decimals=0))
     # ax_mean.set_title(
     #     rf"{CONFIG['ticker']}: media y volatilidad EWMA "
     #     rf"($\lambda$={CONFIG['lambda_ewma']})"
@@ -879,7 +881,8 @@ if __name__ == "__main__":
         va="top",
         ha="left",
     )
-    ax_vol.set_ylabel(r"$\sigma$")
+    ax_vol.set_ylabel(r"$\sigma_t$ (\% anual)")
+    ax_vol.yaxis.set_major_formatter(mticker.PercentFormatter(1.0, decimals=0))
     ax_vol.set_xlabel("Fecha")
 
 
@@ -994,11 +997,12 @@ if __name__ == "__main__":
         color=CONFIG["color_mu"],
         linestyle="--",
         linewidth=1.0,
-        label=f"Promedio histórico = {historical_mean:.2%}",
+        label=f"Promedio histórico = {historical_mean:.2%}".replace("%", r"\%"),
     )
 
     ax.set_xlabel("Fecha")
-    ax.set_ylabel(r"$\mu$")
+    ax.set_ylabel(r"$\mu_t$ (\% anual)")
+    ax.yaxis.set_major_formatter(mticker.PercentFormatter(1.0, decimals=0))
     # ax.set_title(
     #     f"{CONFIG['ticker']}: promedio móvil de "
     #     f"{CONFIG['return_ma_years']} años de retornos logarítmicos anualizados"
