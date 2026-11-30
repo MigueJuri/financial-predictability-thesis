@@ -57,9 +57,9 @@ def draw_lstm() -> plt.Figure:
     ax.set_aspect("equal")
     ax.axis("off")
 
-    w_l, w_r = 2.0, 2.45
+    w_l, w_r = 1.75, 2.45
     h_std, h_lstm = 0.34, 0.42
-    x_l, x_r = 1.35, 4.68
+    x_l, x_r = 1.55, 4.68
 
     def add_box(cx, cy, w, h, text, fc, ec="none", tc="white", lw=1.0):
         ax.add_patch(FancyBboxPatch(
@@ -78,12 +78,12 @@ def draw_lstm() -> plt.Figure:
     def add_dim(x, y, text, ha="left"):
         ax.text(x, y, text, ha=ha, va="center", color=C["dim"], zorder=4)
 
-    # Columna izquierda: bloque residual LSTM
-    y_in, y_lin, y_ln = 3.65, 3.00, 2.32
-    y_lstm, y_do1, y_add = 1.68, 1.06, 0.45
+    # Columna izquierda: bloque residual LSTM. Rama principal:
+    # LayerNorm(x) -> LSTM -> Dropout; rama residual: Lineal(x).
+    y_in, y_ln, y_lstm = 3.65, 2.95, 2.15
+    y_do1, y_add = 1.30, 0.45
 
     add_box(x_l, y_in, w_l, h_std, "Entrada", C["io"])
-    add_box(x_l, y_lin, w_l, h_std, "Lineal", C["norm_lin"])
     add_box(x_l, y_ln, w_l, h_std, "Pre-LayerNorm", C["norm_lin"])
     add_box(x_l, y_lstm, w_l, h_lstm, "LSTM (hidden $=11$)",
             C["lstm_bg"], ec=C["lstm_edge"], tc=C["lstm_edge"], lw=1.3)
@@ -95,25 +95,27 @@ def draw_lstm() -> plt.Figure:
                         edgecolor=C["arrow"], lw=1.2, zorder=3))
     ax.text(x_l, y_add, "$+$", ha="center", va="center", color=C["arrow"], zorder=4)
 
-    add_arrow((x_l, y_in - h_std / 2), (x_l, y_lin + h_std / 2))
-    add_arrow((x_l, y_lin - h_std / 2), (x_l, y_ln + h_std / 2))
+    add_arrow((x_l, y_in - h_std / 2), (x_l, y_ln + h_std / 2))
     add_arrow((x_l, y_ln - h_std / 2), (x_l, y_lstm + h_lstm / 2))
     add_arrow((x_l, y_lstm - h_lstm / 2), (x_l, y_do1 + h_std / 2))
     add_arrow((x_l, y_do1 - h_std / 2), (x_l, y_add + r_add))
 
-    # Conexión residual (skip connection)
-    y_branch = (y_lin - h_std / 2 + y_ln + h_std / 2) / 2
-    x_skip = 0.22
-    ax.plot([x_l, x_skip, x_skip], [y_branch, y_branch, y_add],
-            color=C["arrow"], lw=1.1, zorder=2)
+    # Rama residual: bifurcación justo debajo de la entrada, caja «Lineal»
+    # y suma con la salida del Dropout.
+    y_branch = (y_in - h_std / 2 + y_ln + h_std / 2) / 2
+    x_skip, w_skip, y_skip = 0.34, 0.55, 1.80
+    add_box(x_skip, y_skip, w_skip, h_std, "Lineal", C["norm_lin"])
+    ax.plot([x_l, x_skip], [y_branch, y_branch], color=C["arrow"], lw=1.1, zorder=2)
+    add_arrow((x_skip, y_branch), (x_skip, y_skip + h_std / 2))
+    ax.plot([x_skip, x_skip], [y_skip - h_std / 2, y_add], color=C["arrow"], lw=1.1, zorder=2)
     add_arrow((x_skip, y_add), (x_l - r_add, y_add))
 
     # Dimensiones izquierda (a la derecha de la flecha vertical)
-    add_dim(x_l + 0.08, (y_in + y_lin) / 2, r"[batch, lookback, $n_f$]")
-    add_dim(x_l + 0.08, y_branch, "[batch, lookback, hidden]")
+    add_dim(x_l + 0.08, (y_in + y_ln) / 2, r"[batch, lookback, $n_f$]")
+    add_dim(x_l + 0.05, (y_lstm + y_do1) / 2, "[batch, lookback, hidden]")
 
     # Conexión entre columnas
-    x_mid = 3.3
+    x_mid = 3.31
     y_ext = y_in
     ax.plot([x_l + r_add, x_mid, x_mid], [y_add, y_add, y_ext],
             color=C["arrow"], lw=1.1, zorder=2)
