@@ -154,9 +154,10 @@ CONFIG: dict[str, Any] = {
     # GK, volumen relativo, rango...).  False = escala original.  Las
     # ampliadas positivas van siempre en log.
     "log_features": True,
-    # Divisiones temporales (por sesión, inclusive)
-    "train_end": "2022-06-30",
-    "val_end": "2024-09-30",
+    # Divisiones temporales (por sesión, inclusive): 60/20/20 sobre las
+    # 2742 sesiones desde 2016-01-04 (train 2016-01 → 2022-07-15).
+    "train_end": "2022-07-15",
+    "val_end": "2024-09-19",
     # Secuencias: barras de ``bar_minutes`` (debe dividir 390 y ser múltiplo
     # de 5) y ``lookback_days`` sesiones de historia por secuencia.
     "bar_minutes": 130,
@@ -166,6 +167,8 @@ CONFIG: dict[str, Any] = {
     "forecast_horizon": 1,
     # Uno de cada ``train_stride`` orígenes de train (1 = todas las barras).
     "train_stride": 1,
+    # Pérdida de la LSTM: "linex" (asimétrica, usa linex_b) o "mse".
+    "loss": "linex",
     "linex_b": 0.5,
     # 13 base + ~90 ampliadas (con VIX); ver EXTENDED_FEATURE_GROUPS.
     "features": list(ALL_BAR_FEATURES),
@@ -218,19 +221,15 @@ CONFIG: dict[str, Any] = {
 #: Optimización de hiperparámetros (etapa 0).  Es cara: ``run=False`` solo
 #: carga los estudios ya guardados (si existen).
 HPO: dict[str, Any] = {
-    "run": False,
+    "run": True,
     # Trials totales del estudio (los ya terminados no se repiten).
-    "n_trials": 100,
-    # Tasa de aprendizaje en [1e-5, 3e-4]: con el rango por defecto
-    # ([1e-4, 3e-3]) la validación tocaba su mínimo en la época 1-2 y luego
-    # sobreajustaba; con una tasa ~10 veces menor el mínimo llega entre las
-    # épocas 8 y 34 y la validación queda plana.
+    "n_trials": 40,
     "space": {**copy.deepcopy(DEFAULT_SPACE)},
     # Tope de barras por secuencia (lookback_days · barras por sesión).
-    "max_seq_len": 260,
+    "max_seq_len": 120,
     # Entrenamiento más corto durante la búsqueda; el modelo final usa los
     # mismos valores para reproducir el trial elegido.
-    "overrides": {"min_epochs": 10, "max_epochs": 150, "patience": 10},
+    "overrides": {"min_epochs": 1, "max_epochs": 150, "patience": 10},
 }
 
 #: Horizonte de pronóstico en sesiones.  Fijo en 1: el backtest rebalancea
@@ -259,6 +258,7 @@ _FINGERPRINT_KEYS: tuple[str, ...] = (
     "lookback_days",
     "forecast_horizon",
     "train_stride",
+    "loss",
     "linex_b",
     "features",
     "pca_components",
@@ -1045,7 +1045,9 @@ if __name__ == "__main__":
     ax.plot(history["train_loss"], color=pal.BLUE, lw=1.2, label="Entrenamiento")
     ax.plot(history["val_loss"], color=pal.ROSE, lw=1.2, label="Validación")
     ax.set_xlabel("Época")
-    ax.set_ylabel(r"$\ell_{\text{LINEX}}$")
+    ax.set_ylabel(
+        r"$\ell_{\text{MSE}}$" if BEST_CONFIG.get("loss") == "mse" else r"$\ell_{\text{LINEX}}$"
+    )
     ax.legend()
     fig.savefig(PLOT_PATHS["loss"])
     plt.show()

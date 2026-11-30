@@ -288,6 +288,20 @@ class ExponentialAsymmetricLoss(nn.Module):
         return torch.mean(torch.exp(self.b * e) - (self.b * e) - 1.0)
 
 
+def build_criterion(config: dict[str, Any]) -> nn.Module:
+    """Construye la pérdida según ``config["loss"]`` (``"linex"`` por defecto).
+
+    ``"linex"`` usa :class:`ExponentialAsymmetricLoss` con ``config["linex_b"]``;
+    ``"mse"`` usa el error cuadrático medio simétrico.
+    """
+    name = str(config.get("loss", "linex")).lower()
+    if name == "linex":
+        return ExponentialAsymmetricLoss(b=config["linex_b"])
+    if name == "mse":
+        return nn.MSELoss()
+    raise ValueError(f"loss debe ser 'linex' o 'mse', recibido {name!r}")
+
+
 def train_lstm(
     model: VolatilityLSTM,
     train_loader: DataLoader,
@@ -312,11 +326,11 @@ def train_lstm(
     config : dict
         Diccionario con al menos:
         ``lr, weight_decay, max_epochs, patience, min_epochs, grad_clip,
-        linex_b, model_path``.
+        linex_b, model_path``; opcional ``loss`` (``"linex"`` | ``"mse"``).
     device : torch.device
         Dispositivo de entrenamiento.
     criterion : nn.Module | None
-        Función de pérdida.  Si es ``None`` se usa ``ExponentialAsymmetricLoss``.
+        Función de pérdida.  Si es ``None`` se usa :func:`build_criterion` (``config["loss"]``).
     epoch_callback : Callable[[int, float], None] | None
         Se llama al final de cada época con ``(época, pérdida de validación)``,
         después de guardar el checkpoint.  Sirve para la poda de Optuna: si
@@ -331,8 +345,9 @@ def train_lstm(
         Historial de ``train_loss`` y ``val_loss`` por época.
     """
     if criterion is None:
-        criterion = ExponentialAsymmetricLoss(b=config["linex_b"])
+        criterion = build_criterion(config)
 
+    loss_name = str(config.get("loss", "linex")).upper()
     optimizer = torch.optim.AdamW(
         model.parameters(),
         lr=config["lr"],
@@ -398,14 +413,14 @@ def train_lstm(
         if verbose and (epoch + 1) % 20 == 0:
             print(
                 f"  Época {epoch + 1:3d} | "
-                f"train: {avg_train:.6f} | val: {val_loss:.6f} (LINEX)"
+                f"train: {avg_train:.6f} | val: {val_loss:.6f} ({loss_name})"
             )
 
         if patience_ctr >= config["patience"] and epoch >= config["min_epochs"]:
             if verbose:
                 print(
                     f"  Detención temprana en época {epoch + 1}. "
-                    f"Mejor val LINEX loss: {best_val:.6f}"
+                    f"Mejor val {loss_name}: {best_val:.6f}"
                 )
             break
 

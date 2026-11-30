@@ -17,6 +17,7 @@ from thesis.volatility_models import (
     ExponentialAsymmetricLoss,
     HARRVModel,
     VolatilityLSTM,
+    build_criterion,
     set_volatility_seed,
     train_lstm,
 )
@@ -103,6 +104,15 @@ def test_lstm_no_nan_output() -> None:
     x = torch.randn(8, 10, 3)
     out = model(x)
     assert torch.isfinite(out).all()
+
+
+def test_build_criterion() -> None:
+    assert isinstance(build_criterion({"linex_b": 0.5}), ExponentialAsymmetricLoss)
+    mse = build_criterion({"loss": "mse"})
+    y = torch.tensor([0.0, 2.0])
+    assert mse(torch.zeros(2), y).item() == pytest.approx(2.0)
+    with pytest.raises(ValueError):
+        build_criterion({"loss": "mae"})
 
 
 def test_exponential_asymmetric_loss() -> None:
