@@ -160,7 +160,7 @@ CONFIG: dict[str, Any] = {
     # Secuencias: barras de ``bar_minutes`` (debe dividir 390 y ser múltiplo
     # de 5) y ``lookback_days`` sesiones de historia por secuencia.
     "bar_minutes": 130,
-    "lookback_days": 1,
+    "lookback_days": 10,
     # Horizonte fijo de una sesión (target = RV de d+1), coherente con el
     # backtest diario.  No se optimiza; ver :data:`FORECAST_HORIZON`.
     "forecast_horizon": 1,
@@ -175,7 +175,7 @@ CONFIG: dict[str, Any] = {
     "pca_components": 20,
     # Hiperparámetros: "auto" = los elige Optuna (ver HPO; sobreescriben a
     # los valores de abajo); "manual" = se usan ``manual_params`` tal cual.
-    "hparams_mode": "manual",
+    "hparams_mode": "auto",
     "manual_params": {
         "bar_minutes": 130,
         "lookback_days": 8,
@@ -189,8 +189,8 @@ CONFIG: dict[str, Any] = {
     "hidden": 12,
     "dropout": 0.2,
     # Entrenamiento
-    "batch_size": 16,
-    "lr": 1e-4,
+    "batch_size": 32,
+    "lr": 2e-5,
     "weight_decay": 1e-4,
     "min_epochs": 1,
     "max_epochs": 1000,
@@ -218,14 +218,14 @@ CONFIG: dict[str, Any] = {
 #: Optimización de hiperparámetros (etapa 0).  Es cara: ``run=False`` solo
 #: carga los estudios ya guardados (si existen).
 HPO: dict[str, Any] = {
-    "run": True,
+    "run": False,
     # Trials totales del estudio (los ya terminados no se repiten).
-    "n_trials": 40,
+    "n_trials": 100,
     # Tasa de aprendizaje en [1e-5, 3e-4]: con el rango por defecto
     # ([1e-4, 3e-3]) la validación tocaba su mínimo en la época 1-2 y luego
     # sobreajustaba; con una tasa ~10 veces menor el mínimo llega entre las
     # épocas 8 y 34 y la validación queda plana.
-    "space": {**copy.deepcopy(DEFAULT_SPACE), "lr": (1e-5, 3e-4)},
+    "space": {**copy.deepcopy(DEFAULT_SPACE)},
     # Tope de barras por secuencia (lookback_days · barras por sesión).
     "max_seq_len": 260,
     # Entrenamiento más corto durante la búsqueda; el modelo final usa los

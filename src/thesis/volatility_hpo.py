@@ -53,11 +53,12 @@ from thesis.volatility_models import (
 #: Espacio de búsqueda por defecto.  Listas = categóricas; tuplas
 #: ``(lo, hi)`` = continuas (``lr`` y ``weight_decay`` en escala log).
 DEFAULT_SPACE: dict[str, Any] = {
+    # Deben dividir la sesión (390 min) y ser múltiplos de 5 min.
     "bar_minutes": [15, 30, 65, 130, 195, 390],
-    "lookback_days": [4, 8, 12, 16],
-    "hidden": [4, 8, 12, 16],
-    "dropout": (0.0, 0.4),
-    "lr": (1e-4, 3e-3),
+    "lookback_days": [1, 2, 3, 5, 8, 13],
+    "hidden": [3, 5, 7, 9, 11, 13],
+    "dropout": (0.0, 0.3),
+    "lr": (5e-5, 5e-4),
     "weight_decay": (1e-6, 1e-3),
     "batch_size": [16, 32, 64],
 }
