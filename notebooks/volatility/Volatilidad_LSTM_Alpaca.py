@@ -299,7 +299,15 @@ def config_fingerprint(cfg: dict[str, Any]) -> str:
     Las rutas de salida y los parámetros del backtest quedan fuera para no
     invalidar el caché cuando solo cambian el destino o el post-proceso.
     """
-    return _hash({k: cfg.get(k) for k in _FINGERPRINT_KEYS})
+    # ``loss`` es posterior a las primeras corridas: si falta (None), no entra
+    # en el hash, para que su fingerprint original siga siendo válido.
+    return _hash(
+        {
+            k: cfg.get(k)
+            for k in _FINGERPRINT_KEYS
+            if not (k == "loss" and cfg.get(k) is None)
+        }
+    )
 
 
 def hpo_fingerprint(cfg: dict[str, Any], hpo: dict[str, Any]) -> str:

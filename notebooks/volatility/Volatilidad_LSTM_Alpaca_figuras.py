@@ -56,6 +56,7 @@ def load_run_config(run_dir: Path = RUN_DIR) -> dict:
         cfg = json.load(f)
     drop = {"cache_dir", *nb._OUTPUT_PATH_KEYS}
     cfg = {k: v for k, v in cfg.items() if k not in drop}
+    cfg.setdefault("loss", None)  # corrida anterior a la opción ``loss`` (LINEX)
     fp = nb.config_fingerprint({**nb.CONFIG, **cfg, "seed": cfg.get("seed", nb.SEED)})
     if fp != run_dir.name:
         raise ValueError(f"El fingerprint {fp} no coincide con la corrida {run_dir.name}.")
@@ -255,7 +256,7 @@ if __name__ == "__main__":
 
     # 3. Correlación por rezago (k = 0 es el objetivo)
     fig, ax = plt.subplots()
-    for name in ("LSTM", "HAR-RV", "Lineal"):
+    for name in ("LSTM", "HAR-RV", "Lineal", "Persistencia"):
         color, ls, marker = style[name]
         d = lag[lag["model"] == name].sort_values("k")
         ax.plot(d["k"], d["corr"], color=color, ls=ls, marker=marker, ms=4, lw=1.2, label=name)
