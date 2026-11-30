@@ -60,7 +60,7 @@ if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
 from thesis.config import TRADING_DAYS
-from thesis.timeseries import log_returns, rolling_forward_window
+from thesis.timeseries import log_returns
 from thesis.volatility import download_ohlcv
 
 # %%
@@ -69,14 +69,15 @@ CONFIG: dict[str, Any] = {
     # Datos
     "ticker": "SPY",
     "start_date": "1995-01-01",
-    # Divisiones temporales: deben coincidir con las de ``Volatilidad_LSTM.py``.
-    "train_end": "2017-01-01",
-    "val_end": "2022-01-01",
+    # Divisiones temporales: deben coincidir con las de
+    # ``Volatilidad_LSTM_Alpaca.py`` (train hasta 2020, val 2021-2022).
+    "train_end": "2021-01-01",
+    "val_end": "2023-01-01",
+    # Corrida de ``Volatilidad_LSTM_Alpaca.py`` cuyos datos intradía se
+    # grafican (precio de cierre y volatilidad realizada de 5 min).
+    "alpaca_run": "2bd3b38eb07cffee",
     # Span (en sesiones) de la media exponencial de la volatilidad realizada histórica.
     "vol_window": 63,
-    # Horizonte (en sesiones) de la volatilidad hacia adelante: coincide con
-    # ``forecast_horizon`` de ``Volatilidad_LSTM.py``.
-    "forward_horizon": 5,
     # Autocorrelación
     "acf_lags": 60,
     "acf_alpha": 0.05,
@@ -84,7 +85,6 @@ CONFIG: dict[str, Any] = {
     "acf_squared_path": "vol_desc_acf_squared_returns.pdf",
     "acf_returns_path": "vol_desc_acf_returns.pdf",
     "prices_vol_path": "vol_desc_logprice_realized_vol.pdf",
-    "forward_vol_path": "vol_desc_forward_vol_5d.pdf",
 }
 
 # %%
@@ -108,9 +108,9 @@ if __name__ == "__main__":
 # ### Datos
 #
 # Retornos logarítmicos, retornos cuadrados y volatilidad realizada
-# histórica (hacia atrás, por tanto sin look-ahead).  El objetivo del modelo
-# es la versión *forward* a 5 días de esta última; aquí se usa la versión
-# causal para ilustrar el proceso.
+# histórica (hacia atrás, por tanto sin look-ahead) de los datos diarios,
+# para las autocorrelaciones.  La figura 3 usa en cambio los datos intradía
+# del modelo (``Volatilidad_LSTM_Alpaca.py``).
 
 if __name__ == "__main__":
     raw = download_ohlcv(CONFIG["ticker"], start=CONFIG["start_date"])
@@ -129,21 +129,6 @@ if __name__ == "__main__":
         * 100.0
     )
 
-    # Volatilidad hacia adelante a ``H`` sesiones: rolling *forward* de los
-    # retornos cuadrados y raíz cuadrada.
-    #
-    #   σ^H_t = sqrt( Σ_{i=1..H} r_{t+i}^2 )
-    #
-    # ``rolling_forward_window`` suma los próximos ``H`` valores y los ancla
-    # al día actual; por construcción las últimas ``H`` observaciones son
-    # ``NaN`` (centinela explícito: requieren datos que aún no existen).
-    horizon = CONFIG["forward_horizon"]
-    fwd_sq_sum = rolling_forward_window(sq_ret, horizon)
-    fwd_vol = np.sqrt(fwd_sq_sum)
-    # Misma cantidad, anualizada (factor 252/H) y en porcentaje: es el
-    # espacio del objetivo del modelo y el comparable con la serie causal.
-    fwd_vol_ann = np.sqrt((TRADING_DAYS / horizon) * fwd_sq_sum) * 100.0
-
     train_end = pd.Timestamp(CONFIG["train_end"])
     val_end = pd.Timestamp(CONFIG["val_end"])
 
@@ -151,10 +136,6 @@ if __name__ == "__main__":
         f"[DATOS] {raw.shape[0]} sesiones | {raw.index[0].date()} → {raw.index[-1].date()}"
     )
     print(f"  Train: hasta {train_end.date()} | Val: hasta {val_end.date()}")
-    print(
-        f"  Vol forward {horizon} sesiones: {fwd_vol.notna().sum()} valores "
-        f"({int(fwd_vol.isna().sum())} NaN al final por falta de futuro)"
-    )
 
 # %%
 # ### 1. Autocorrelación de los retornos cuadrados
@@ -221,12 +202,29 @@ if __name__ == "__main__":
 # %%
 # ### 3. Precio logarítmico y volatilidad realizada
 #
-# Dos paneles apilados que comparten el eje temporal; el eje X sólo aparece
-# en el panel inferior.  Las líneas verticales marcan el final del
-# entrenamiento y el final de la validación, y las etiquetas identifican los
-# tres periodos del experimento.
+# Datos del modelo de volatilidad: cierre diario del SPY (Alpaca, sesión
+# regular) y volatilidad realizada de cada sesión, ``sqrt(252 · Σ r_5min²)``,
+# sin el retorno nocturno.  Dos paneles apilados que comparten el eje
+# temporal; las líneas verticales marcan el final del entrenamiento y el
+# final de la validación.
 
 if __name__ == "__main__":
+    import json
+
+    sys.path.insert(0, str(_HERE))
+    import Volatilidad_LSTM_Alpaca as nb_alpaca
+
+    run_dir = nb_alpaca.ALPACA_DIR / CONFIG["alpaca_run"]
+    with open(run_dir / "lstm_vol_alpaca_config.json") as f:
+        run_cfg = json.load(f)
+    run_cfg = {
+        k: v for k, v in run_cfg.items()
+        if k not in {"cache_dir", *nb_alpaca._OUTPUT_PATH_KEYS}
+    }
+    daily = nb_alpaca.load_factory(run_cfg).daily
+    log_price = np.log(daily["Close"])
+    realized_vol = np.sqrt(TRADING_DAYS * daily["rv_intraday"]) * 100.0
+
     fig, (ax_top, ax_bottom) = plt.subplots(
         2,
         1,
@@ -273,49 +271,13 @@ if __name__ == "__main__":
     plt.show()
 
 # %%
-# ### 4. Volatilidad hacia adelante a 5 sesiones (objetivo del modelo)
-#
-# Dos paneles con la misma escala temporal y de volatilidad:
-#
-# * ``a``: volatilidad realizada **causal** (ventana móvil de 20 sesiones hacia
-#   atrás): es la información disponible en ``t``.
-# * ``b``: volatilidad realizada **forward** a 5 sesiones, es decir el
-#   rolling hacia adelante de los retornos cuadrados y su raíz cuadrada:
-#
-#   .. math::
-#       \sigma^H_t = \sqrt{\sum_{i=1}^{H} r_{t+i}^2},
-#       \qquad H = 5
-#
-#   que es justamente la etiqueta del modelo (en el panel se muestra
-#   anualizada, ``sqrt(252/H) * σ^H``, para compartir escala con el panel
-#   superior).
-#
-# La serie forward usa información del futuro por diseño (es el objetivo,
-# no una feature), y sus últimas ``H`` observaciones quedan ``NaN`` porque no
-# existe futuro para ellas.
-
-if __name__ == "__main__":
-    fig, ax = plt.subplots(figsize=(W, 0.5 * W))
-    ax.plot(
-        fwd_vol_ann.index,
-        fwd_vol_ann.to_numpy(),
-        color="C0",
-        lw=0.8,
-    )
-    ax.set_ylabel(r"Volatilidad anualizada (\%)")
-    ax.set_xlabel("Fecha")
-
-    fig.savefig(FIG_DIR / CONFIG["forward_vol_path"])
-    plt.show()
-
-# %%
 # ## Métricas del experimento
 #
 # ``metrics_df`` recoge las magnitudes ya calculadas en las celdas
 # anteriores (no se recalcula nada): los primeros retardos de la
 # autocorrelación de los retornos y de los retornos cuadrados, el R² del
 # mejor predictor lineal AR(1) (el cuadrado de la autocorrelación del primer
-# retardo) y los momentos de la volatilidad realizada causal y forward.
+# retardo) y los momentos de la volatilidad realizada intradía de la figura 3.
 
 if __name__ == "__main__":
     metrics_df = pd.DataFrame(
@@ -332,10 +294,8 @@ if __name__ == "__main__":
                 "acf_sq_lag20": float(acf_sq[20]),
                 "acf_ret_r2": float(acf_ret[1] ** 2),
                 "n_obs": int(n_obs),
-                "realized_vol_mean": float(realized_vol.mean()),
-                "realized_vol_std": float(realized_vol.std()),
-                "fwd_vol_mean": float(fwd_vol_ann.mean()),
-                "fwd_vol_std": float(fwd_vol_ann.std()),
+                "rv_intraday_mean": float(realized_vol.mean()),
+                "rv_intraday_std": float(realized_vol.std()),
             }
         ]
     )

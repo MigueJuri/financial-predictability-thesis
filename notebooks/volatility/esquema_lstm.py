@@ -85,7 +85,7 @@ def draw_lstm() -> plt.Figure:
     add_box(x_l, y_in, w_l, h_std, "Entrada", C["io"])
     add_box(x_l, y_lin, w_l, h_std, "Lineal", C["norm_lin"])
     add_box(x_l, y_ln, w_l, h_std, "Pre-LayerNorm", C["norm_lin"])
-    add_box(x_l, y_lstm, w_l, h_lstm, "LSTM (hidden $=16$)",
+    add_box(x_l, y_lstm, w_l, h_lstm, "LSTM (hidden $=11$)",
             C["lstm_bg"], ec=C["lstm_edge"], tc=C["lstm_edge"], lw=1.3)
     add_box(x_l, y_do1, w_l, h_std, "Dropout 1", C["dropout"])
 

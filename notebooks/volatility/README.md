@@ -206,8 +206,14 @@ Las figuras las guarda la sección de gráficos del cuaderno:
 ``Volatilidad_LSTM_Alpaca.py`` usa barras de **5 minutos** de **Alpaca**
 (feed **SIP**, sesión regular 09:30–16:00) y las agrega a barras de
 ``bar_minutes`` minutos para alimentar la LSTM: desde 15 minutos hasta una
-sesión completa (390, equivalente al pipeline diario).  Las 13 features son
-las mismas, con ventanas expresadas en sesiones.
+sesión completa (390, equivalente al pipeline diario).  Usa 102 features:
+las 13 originales (con ventanas expresadas en sesiones) y 89 extendidas por
+grupos (RV multiescala, semivarianzas, saltos, momentos realizados, rangos,
+diarias, régimen, retornos, volumen, calendario y VIX).  El grupo VIX
+(``^VIX``, ``^VIX9D``, ``^VIX3M`` de ``yfinance``, con un día de rezago) es
+el único exógeno.  Las features se estandarizan y se proyectan sobre 20
+componentes principales (PCA ajustado solo con train); la LSTM y el modelo
+lineal reciben las componentes.  El HAR-RV no usa PCA.
 
 | Ajuste | Diario | Intradía (Alpaca) |
 | ------ | ------ | ----------------- |
@@ -217,6 +223,7 @@ las mismas, con ventanas expresadas en sesiones.
 | Target | RV forward a 5 sesiones | RV intradía de la sesión ``d+1`` (horizonte fijo de un día) |
 | Orígenes de val/test | todas las sesiones | cierre de cada sesión |
 | Suavizado | EWMA opcional | ninguno (todo crudo) |
+| Predictores | 13 técnicos | 102 (incluye VIX) → PCA de 20 componentes |
 | Modelos | LSTM, HAR-RV | LSTM, HAR-RV, lineal con los mismos predictores |
 
 ```bash
@@ -238,6 +245,19 @@ backtest, que rebalancea a diario.  Para cada trial se registra también el
 *skill* frente al HAR-RV, ``1 - MSE/MSE_HAR``, de la LSTM y del modelo
 lineal.  El test no interviene.  El estudio se guarda en SQLite y se
 reanuda.
+
+### Figuras y tablas de la tesis
+
+``Volatilidad_LSTM_Alpaca_figuras.py`` reabre una corrida desde su caché
+(``RUN_ID``, hoy ``2bd3b38eb07cffee``) sin reentrenar y guarda en su
+``cache_dir`` lo que el cuaderno solo imprime: ``dm_pvalues.csv``,
+``har_coefs.csv`` (errores estándar HAC), ``backtest_summary.csv``,
+``pca_explained.csv`` y ``lag_corr.csv``.  Genera además las figuras
+``lstm_vol_alpaca_{loss,cum_sqerr,lag_corr,backtest,pca_scree}.pdf``.
+
+```bash
+uv run python notebooks/volatility/Volatilidad_LSTM_Alpaca_figuras.py
+```
 
 ### Caché y artefactos
 
