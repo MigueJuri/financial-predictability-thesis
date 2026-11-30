@@ -25,9 +25,9 @@ FIG_DIR.mkdir(parents=True, exist_ok=True)
 
 #: Particiones en orden cronológico: (nombre, fracción, color de relleno).
 SPLITS = [
-    ("Entrenamiento", 0.46, "#C6D9EC"),
-    ("Validación", 0.18, "#F2E8B8"),
-    ("Prueba", 0.36, "#F6C8CF"),
+    ("Entrenamiento", 0.60, "#C6D9EC"),
+    ("Validación", 0.20, "#F2E8B8"),
+    ("Prueba", 0.20, "#F6C8CF"),
 ]
 EDGE = "#2B303A"
 

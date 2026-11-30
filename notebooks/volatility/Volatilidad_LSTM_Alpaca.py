@@ -142,7 +142,7 @@ from thesis.volatility_intraday import (
 CONFIG: dict[str, Any] = {
     # Datos: barras base de 5 minutos (de ellas salen todas las barras).
     "ticker": "SPY",
-    "start_date": "2015-01-01",
+    "start_date": "2015-01-01",  # Alpaca SIP 5Min solo devuelve datos desde 2016-01
     "end_date": None,
     "timeframe": "5Min",
     "base_minutes": 5,
@@ -155,8 +155,8 @@ CONFIG: dict[str, Any] = {
     # ampliadas positivas van siempre en log.
     "log_features": True,
     # Divisiones temporales (por sesión, inclusive)
-    "train_end": "2020-12-31",
-    "val_end": "2022-12-31",
+    "train_end": "2022-06-30",
+    "val_end": "2024-09-30",
     # Secuencias: barras de ``bar_minutes`` (debe dividir 390 y ser múltiplo
     # de 5) y ``lookback_days`` sesiones de historia por secuencia.
     "bar_minutes": 130,
