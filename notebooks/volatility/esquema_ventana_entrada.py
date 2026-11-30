@@ -93,7 +93,7 @@ def draw() -> plt.Figure:
 
     # Llaves.
     brace(ax, x0, x_end, y0 - 0.05,
-          r"ventana $U_k$: 13 días $\times$ 13 barras $=169$ vectores")
+          r"ventana $U_k$: 13 días $\times$ 13 barras")
     brace(ax, xs[-1], x_end, y0 + h + 0.36,
           r"13 barras de 30\,min", up=True, h=0.05)
     # Llave vertical: 20 componentes.
@@ -105,7 +105,7 @@ def draw() -> plt.Figure:
             va="center", multialignment="center", fontsize=10, rotation=90)
 
     # Rótulos de columnas extremas.
-    ax.text(x0 + cw / 2, y0 + h + 0.36, r"$\mathbf{u}_{k-168}$", ha="center",
+    ax.text(x0 + cw / 2, y0 + h + 0.36, r"$\mathbf{u}_{k-L+1}$", ha="center",
             va="bottom", fontsize=10)
     ax.plot([x0 + cw / 2] * 2, [y0 + h + 0.01, y0 + h + 0.34], color=EDGE,
             lw=0.5, ls=":")
