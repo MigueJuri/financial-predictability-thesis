@@ -174,7 +174,7 @@ CONFIG: dict[str, Any] = {
     "color_normal": pal.ROSE,
     "color_student": pal.BLUE,
     "color_band": pal.GREY,
-    "color_vol": "C0",
+    "color_vol": pal.PURPLE,
     "color_high_vol": pal.ROSE,
     "color_sigma1": pal.YELLOW,
     "color_sigma2": pal.ROSE,
