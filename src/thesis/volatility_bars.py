@@ -71,7 +71,7 @@ BAR_MEASURES: tuple[str, ...] = (
     "n_ret",
 )
 
-#: Las 13 features originales de :func:`compute_bar_features`.
+#: Las 13 features base de :func:`compute_bar_features`.
 BASE_FEATURES: tuple[str, ...] = (
     "rv_daily",
     "rv_weekly",
@@ -138,7 +138,7 @@ EXTENDED_FEATURES: tuple[str, ...] = tuple(
     f for group in EXTENDED_FEATURE_GROUPS.values() for f in group
 )
 
-#: Conjunto completo: las 13 originales más las ampliadas.
+#: Conjunto completo: las 13 base más las ampliadas.
 ALL_BAR_FEATURES: tuple[str, ...] = (*BASE_FEATURES, *EXTENDED_FEATURES)
 
 #: Features ampliadas estrictamente positivas: siempre se comprimen en log.
@@ -736,7 +736,7 @@ class BarExperimentFactory:
     base_minutes : int
         Minutos de la barra base.
     log_features : bool
-        Si es ``False`` las 13 features originales positivas no se comprimen
+        Si es ``False`` las 13 features base positivas no se comprimen
         en log (las ampliadas de :data:`EXT_LOG_COLS` van siempre en log).
     market : pd.DataFrame | None
         Cierres diarios del VIX (:data:`VIX_COLUMNS`); ``None`` omite el
@@ -759,7 +759,7 @@ class BarExperimentFactory:
         self._bars: dict[int, tuple[pd.DataFrame, pd.DataFrame]] = {}
 
     def bars(self, bar_minutes: int) -> tuple[pd.DataFrame, pd.DataFrame]:
-        """Barras y features (originales + ampliadas) para ``bar_minutes`` (cacheadas)."""
+        """Barras y features (base + ampliadas) para ``bar_minutes`` (cacheadas)."""
         if bar_minutes not in self._bars:
             bars = resample_session_bars(self.df_base, bar_minutes, self.base_minutes)
             b = bars_per_session(bar_minutes)

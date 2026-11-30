@@ -20,7 +20,7 @@
 # ``bar_minutes`` minutos (de 15 min a una sesión completa, 390 min) para
 # alimentar a la LSTM.
 #
-# **Features**: además de las 13 originales se calcula un conjunto ampliado
+# **Features**: además de las 13 base se calcula un conjunto ampliado
 # de ~90 features causales con escalas de una barra a un año
 # (``EXTENDED_FEATURE_GROUPS`` en `src/thesis/volatility_bars.py`): RV
 # multiescala (1-252 sesiones) y de la sesión en curso, semivarianzas,
@@ -150,7 +150,7 @@ CONFIG: dict[str, Any] = {
     "adjustment": "all",
     # Índices de volatilidad (Yahoo) → columnas; None = sin features de VIX.
     "vix_tickers": dict(VIX_TICKERS),
-    # Compresión log de las 13 features originales positivas (RV, Parkinson,
+    # Compresión log de las 13 features base positivas (RV, Parkinson,
     # GK, volumen relativo, rango...).  False = escala original.  Las
     # ampliadas positivas van siempre en log.
     "log_features": True,
@@ -167,7 +167,7 @@ CONFIG: dict[str, Any] = {
     # Uno de cada ``train_stride`` orígenes de train (1 = todas las barras).
     "train_stride": 1,
     "linex_b": 0.5,
-    # 13 originales + ~90 ampliadas (con VIX); ver EXTENDED_FEATURE_GROUPS.
+    # 13 base + ~90 ampliadas (con VIX); ver EXTENDED_FEATURE_GROUPS.
     "features": list(ALL_BAR_FEATURES),
     # PCA sobre las features estandarizadas (ajustado solo en train):
     # int = nº de componentes (las de mayor varianza); float en (0, 1) =
@@ -380,7 +380,7 @@ def load_factory(config: dict[str, Any] | None = None) -> BarExperimentFactory:
         )
         print(f"  Barras base: {raw.shape} | {raw.index[0]} → {raw.index[-1]}")
         print("  Nota: el timestamp de Alpaca marca el inicio de la barra.")
-        print(f"  Features originales en log: {cfg['log_features']}")
+        print(f"  Features base en log: {cfg['log_features']}")
         market = None
         if cfg.get("vix_tickers"):
             market = download_vix_term_structure(
@@ -549,7 +549,7 @@ def prepare_data(config: dict[str, Any] | None = None) -> dict[str, Any]:
         f"secuencias de {L} barras ({cfg['lookback_days']} sesiones)."
     )
     feats = set(cfg["features"])
-    counts = {"Originales": len(feats & set(BASE_FEATURES))}
+    counts = {"Base": len(feats & set(BASE_FEATURES))}
     counts |= {g: len(feats & set(c)) for g, c in EXTENDED_FEATURE_GROUPS.items()}
     print(
         f"[FEATURES] {len(cfg['features'])} en total: "
@@ -1306,7 +1306,7 @@ if __name__ == "__main__":
 # columna suma 1).  Resume qué familias de features dominan cada componente.
 
 if __name__ == "__main__":
-    groups = {"Originales": BASE_FEATURES, **EXTENDED_FEATURE_GROUPS}
+    groups = {"Base": BASE_FEATURES, **EXTENDED_FEATURE_GROUPS}
     feat_names = list(BEST_CONFIG["features"])
     load2 = pd.DataFrame(prepared["pca"].components_.T ** 2, index=feat_names)
     share = pd.DataFrame(

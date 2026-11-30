@@ -207,7 +207,7 @@ Las figuras las guarda la sección de gráficos del cuaderno:
 (feed **SIP**, sesión regular 09:30–16:00) y las agrega a barras de
 ``bar_minutes`` minutos para alimentar la LSTM: desde 15 minutos hasta una
 sesión completa (390, equivalente al pipeline diario).  Usa 102 features:
-las 13 originales (con ventanas expresadas en sesiones) y 89 extendidas por
+las 13 base (con ventanas expresadas en sesiones) y 89 extendidas por
 grupos (RV multiescala, semivarianzas, saltos, momentos realizados, rangos,
 diarias, régimen, retornos, volumen, calendario y VIX).  El grupo VIX
 (``^VIX``, ``^VIX9D``, ``^VIX3M`` de ``yfinance``, con un día de rezago) es
