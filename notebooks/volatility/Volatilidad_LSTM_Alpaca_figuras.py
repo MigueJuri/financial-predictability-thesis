@@ -259,7 +259,8 @@ if __name__ == "__main__":
     for name in ("LSTM", "HAR-RV", "Lineal", "Persistencia"):
         color, ls, marker = style[name]
         d = lag[lag["model"] == name].sort_values("k")
-        ax.plot(d["k"], d["corr"], color=color, ls=ls, marker=marker, ms=4, lw=1.2, label=name)
+        label = r"$\sigma_{t-1}$" if name == "Persistencia" else name
+        ax.plot(d["k"], d["corr"], color=color, ls=ls, marker=marker, ms=4, lw=1.2, label=label)
         kmax = d.loc[d["corr"].idxmax()]
         ax.plot(kmax["k"], kmax["corr"], marker=marker, ms=9, mfc="none", color=color)
     ax.axvline(0, color=pal.GRID, ls="--", lw=0.8)
