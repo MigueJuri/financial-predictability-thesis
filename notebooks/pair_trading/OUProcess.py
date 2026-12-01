@@ -141,7 +141,7 @@ ax1.grid(True, alpha=0.3)
 ax2.plot(time_axis, spread, label="Proceso OU", color=pal.GREEN_DARK)
 ax2.axhline(mu_ou, linestyle="--", label=r"$\alpha$", color="black", alpha=0.5)
 ax2.set_xlabel("Tiempo")
-ax2.set_ylabel("Spread")
+ax2.set_ylabel(r"$z_t$")
 ax2.legend()
 ax2.grid(True, alpha=0.3)
 
