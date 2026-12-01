@@ -13,6 +13,7 @@ from typing import Callable
 import numpy as np
 import pandas as pd
 
+from thesis.config import TRADING_DAYS
 from thesis.timeseries import apply_window
 
 
@@ -122,3 +123,57 @@ def make_scaled_return_op(
         return float(window.sum() / sigma)
 
     return _op
+
+
+def past_sharpe_ratio(
+    returns: pd.Series,
+    window: int,
+    periods_per_year: float = TRADING_DAYS,
+    sigma_floor: float = 1e-12,
+    ddof: int = 1,
+) -> pd.Series:
+    r"""Sharpe ratio realizado pasado (anualizado, sin tasa libre de riesgo).
+
+    Para cada fecha ``t``:
+
+    .. math:: S^p_t = \sqrt{N}\,\frac{\operatorname{mean}(r_{t-w}, \ldots, r_{t-1})}
+                                    {\operatorname{std}(r_{t-w}, \ldots, r_{t-1})}
+
+    con ``N = periods_per_year``.  Se calcula sobre ``returns.shift(1)``,
+    de modo que ``r_t`` no entra (sin lookahead bias).  ``sigma_floor``
+    evita divisiones por cero.
+    """
+    window = int(window)
+    shifted = returns.shift(1)
+    mu = shifted.rolling(window, min_periods=window).mean()
+    sigma = shifted.rolling(window, min_periods=window).std(ddof=ddof)
+    if sigma_floor is not None:
+        sigma = sigma.clip(lower=sigma_floor)
+    return np.sqrt(periods_per_year) * mu / sigma
+
+
+def future_sharpe_ratio(
+    returns: pd.Series,
+    tau_p: float,
+    tau_f: int,
+    periods_per_year: float = TRADING_DAYS,
+    sigma_floor: float = 1e-12,
+    ddof: int = 1,
+    **_: object,
+) -> pd.Series:
+    r"""Sharpe ratio realizado futuro (anualizado) sobre ``t+1..t+tau_f``.
+
+    .. math:: S^f_t = \sqrt{N}\,\frac{\operatorname{mean}(r_{t+1}, \ldots, r_{t+\tau_f})}
+                                    {\operatorname{std}(r_{t+1}, \ldots, r_{t+\tau_f})}
+
+    ``tau_p`` se ignora; la firma ``(series, tau_p, tau_f, **kwargs)``
+    permite usarla como ``target_transform`` en
+    :func:`thesis.correlation.compute_correlation_matrix` y
+    :func:`thesis.correlation.fixed_cell_correlation`.
+    """
+    tau_f = int(tau_f)
+    mu = returns.rolling(tau_f, min_periods=tau_f).mean()
+    sigma = returns.rolling(tau_f, min_periods=tau_f).std(ddof=ddof)
+    if sigma_floor is not None:
+        sigma = sigma.clip(lower=sigma_floor)
+    return (np.sqrt(periods_per_year) * mu / sigma).shift(-tau_f)

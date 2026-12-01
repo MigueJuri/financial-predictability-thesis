@@ -24,7 +24,8 @@ notebooks/feature_analysis/
 ├── volatility_analysis.py             ← análisis de volatilidad
 ├── momentum_volatility_analysis.py    ← momentum rescalado por volatilidad
 ├── moving_average_distance_analysis.py ← análisis de distancia a la MA
-└── per_analysis.py                    ← análisis del PER (S&P 500)
+├── per_analysis.py                    ← análisis del PER (S&P 500)
+└── sharpe_analysis.py                 ← Sharpe pasado → Sharpe futuro
 ```
 
 Las utilidades comunes viven en `src/thesis/` (paquete Python del
@@ -173,6 +174,14 @@ actualizaciones incrementales sin recalcular la historia completa.
   callable pensado para usar como `feature_op` en ventanas fijas:
   recibe una ventana de retornos y devuelve `sum / std`.
 
+* `thesis.features.past_sharpe_ratio(returns, window, periods_per_year=252,
+  sigma_floor=1e-12, ddof=1)` devuelve el Sharpe realizado anualizado
+  `√252 · mean / std` sobre `r_{t-w..t-1}` (excluye `r_t`).
+
+* `thesis.features.future_sharpe_ratio(returns, tau_p, tau_f, ...)` devuelve
+  el Sharpe realizado anualizado sobre `r_{t+1..t+τ_f}`.  Ignora `tau_p`;
+  su firma permite usarlo como `target_transform`.
+
 ### Etiquetado de eventos (triple barrera)
 
 En `src/thesis/event_labeling.py`:
@@ -290,6 +299,24 @@ de modo que toda la fórmula está anclada a `t`.
 * Eje $\tau_p$: ventana de lookback (volatilidad y momentum).
 * Eje $\tau_f$: ventana del retorno futuro.
 * Análisis: `momentum_volatility_analysis.py`.
+
+### Sharpe ratio pasado → Sharpe ratio futuro
+
+```text
+S^p_t(τ_p) = √252 · mean( r_{t-τ_p..t-1} ) / std( r_{t-τ_p..t-1} )
+
+S^f_t(τ_f) = √252 · mean( r_{t+1..t+τ_f} ) / std( r_{t+1..t+τ_f} )
+```
+
+Mide la persistencia del Sharpe realizado: a diferencia del momentum
+rescalado, el target usa su **propia** volatilidad futura.  Ambas
+ventanas son disjuntas y excluyen `r_t`.
+
+* Característica: `feature_op=make_scaled_return_op(...)` sobre
+  `log_ret.shift(1)`.  Como `sum / std = τ_p · mean / std` y el factor es
+  constante por columna, la Pearson coincide con la de $S^p_t$.
+* Target: `target_transform=future_sharpe_ratio`.
+* Análisis: `sharpe_analysis.py`.
 
 ### PER (price/earnings ratio del S&P 500)
 
@@ -476,6 +503,7 @@ python -m py_compile \
     notebooks/feature_analysis/momentum_volatility_analysis.py \
     notebooks/feature_analysis/moving_average_distance_analysis.py \
     notebooks/feature_analysis/per_analysis.py \
+    notebooks/feature_analysis/sharpe_analysis.py \
     notebooks/trend_following_strategy/Trend_Following_Strategy_v2.py
 
 # Smoke test aislado (no descarga datos)
