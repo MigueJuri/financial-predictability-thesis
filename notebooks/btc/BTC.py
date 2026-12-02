@@ -376,7 +376,7 @@ if __name__ == "__main__":
         ax1.plot(
             reg_df.index,
             res["prediction"],
-            label=rf"Reg. $p\cdot 100={int(q * 100)}$",
+            label=rf"$Q_{{{int(q * 100)}}}$",
             color=quantile_colors.get(q, "gray"),
             linestyle=quantile_styles.get(q, "--"),
             linewidth=2,
@@ -433,7 +433,7 @@ if __name__ == "__main__":
         ax2.plot(
             reg_df["days"],
             res["prediction"],
-            label=rf"Reg. $p\cdot 100={int(q * 100)}$",
+            label=rf"$Q_{{{int(q * 100)}}}$",
             color=quantile_colors.get(q, "gray"),
             linestyle=quantile_styles.get(q, "--"),
             linewidth=1,
@@ -567,7 +567,7 @@ if __name__ == "__main__":
     ax3.plot(
         cycle_df["days"],
         cycle_df["band"],
-        label=r"$Q_{10}$ Reg",
+        label=r"$Q_{10}$",
         color=pal.GREEN,
         linewidth=2,
     )

@@ -227,6 +227,7 @@ bt = pair_trading_backtest(
     cost=COST,
     rebalance_hedge="daily",
     rf_annual=RISK_FREE_RATE,
+    cash_rate_annual=RISK_FREE_RATE,
 )
 
 print("=== Backtest walk-forward ===")

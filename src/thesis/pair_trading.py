@@ -1819,6 +1819,7 @@ def pair_trading_backtest(
     cost: float = 0.001,
     rebalance_hedge: str = "on_entry",
     rf_annual: float = 0.0,
+    cash_rate_annual: float = 0.0,
 ) -> PairBacktestResult:
     """Backtest walk-forward de pair trading sin look-ahead.
 
@@ -1879,6 +1880,12 @@ def pair_trading_backtest(
     rf_annual : float
         Tasa libre de riesgo anual (0.03 = 3 %) que se resta del retorno
         medio diario en el Sharpe.  Por defecto 0.
+    cash_rate_annual : float
+        Tasa anual que rinde el capital de la estrategia (colateral de las
+        dos patas y días sin posición), acreditada cada día como retorno
+        logarítmico ``log(1 + cash_rate_annual) / 252`` (columna
+        ``cash_return``).  Por defecto 0 (el capital no rinde nada).  Para
+        un Sharpe coherente se pasa el mismo valor que ``rf_annual``.
 
     Returns
     -------
@@ -2025,7 +2032,10 @@ def pair_trading_backtest(
         0.0
     ) + target_weight_b.diff().abs().fillna(0.0)
     costs = turnover * cost
-    strategy_ret = gross_return - costs
+    cash_return = pd.Series(
+        np.log1p(cash_rate_annual) / 252, index=gross_return.index
+    )
+    strategy_ret = gross_return - costs + cash_return
 
     gross_notional = 1.0 + held_beta.abs()
 
@@ -2069,6 +2079,7 @@ def pair_trading_backtest(
             "gross_return": gross_return,
             "turnover": turnover,
             "costs": costs,
+            "cash_return": cash_return,
             "strategy_ret": strategy_ret,
             "equity": equity,
             "drawdown": drawdown,

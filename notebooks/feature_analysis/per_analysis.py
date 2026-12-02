@@ -425,27 +425,13 @@ print(ey_rows[["tau_f", "n", "pearson", "spearman", "n_sub", "pearson_sub",
 # de ``log(PER)`` (con un día de retraso) y se muestran las distribuciones
 # junto con la ECDF del feature, para dos horizontes representativos.
 
-for tau_f in (126, 504):
-    pearson_corr = plot_feature_boxplots(
-        log_pe_daily_shifted, forward_return(log_price, tau_f),
-        n_quantiles=10,
-        x_axis="bins",
-        show_cumulative=True,
-        feature_name=r"$\log(\mathrm{PER})$",
-        target_name="Retorno futuro",
-        target_window=tau_f,
-    )
-    plt.gcf().savefig(FIG_DIR / f"per_spy_bins_boxplot_tau{tau_f}.pdf")
-    print(f"Pearson (τ_f={tau_f} sesiones = {tau_f / TRADING_DAYS:.1f} años): "
-          f"{pearson_corr:.3f}")
-
 # Mismos boxplots para 1/PER (% anual, un día de retraso).
 for tau_f in (126, 504):
     pearson_corr = plot_feature_boxplots(
         ey_pct_shifted, forward_return(log_price, tau_f),
-        n_quantiles=10,
+        n_quantiles=5,
         x_axis="bins",
-        show_cumulative=True,
+        show_density=True,
         feature_name=r"$1/\mathrm{PER}$ (\% anual)",
         target_name="Retorno futuro",
         target_window=tau_f,

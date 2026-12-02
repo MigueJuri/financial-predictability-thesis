@@ -813,6 +813,7 @@ def _backtest(
         cfg["cost_bps"],
         momentum=cfg["momentum"],
         rf_annual=cfg["rf_annual"],
+        credit_cash=True,
     )
 
 

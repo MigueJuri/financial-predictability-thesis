@@ -155,7 +155,7 @@ scaled_return_op = make_scaled_return_op(sigma_floor=SIGMA_FLOOR)
 sharpe_corr_matrix, lookbacks, lookaheads = compute_correlation_matrix(
     log_ret.shift(1), log_ret,
     max_lookback=2 * TRADING_DAYS, max_lookahead=2 * TRADING_DAYS,
-    steps=100, overlap=True, min_valid=50,
+    steps=50, overlap=False, min_valid=50,
     feature_op=scaled_return_op,
     target_transform=future_sharpe_ratio,
     correlation="pearson",

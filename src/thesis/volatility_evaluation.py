@@ -272,6 +272,7 @@ def run_vol_timing_backtest(
     rf_annual: float = 0.0,
     rebalance_every: int = 1,
     momentum: bool = True,
+    credit_cash: bool = False,
 ) -> dict[str, Any]:
     """Estrategia de vol-timing sobre una señal de momentum.
 
@@ -333,6 +334,11 @@ def run_vol_timing_backtest(
     momentum : bool
         Si es ``True`` (por defecto) la señal es el signo del momentum.  Si
         es ``False`` la señal es ``+1`` (siempre comprado).
+    credit_cash : bool
+        Si es ``True`` la fracción del capital no invertida, ``1 - pos``,
+        rinde ``rf_annual`` (``(1 + rf)^(1/periods_per_year) - 1`` por
+        periodo); con ``pos < 0`` es el costo del préstamo.  Por defecto
+        ``False`` (el efectivo no rinde, comportamiento histórico).
 
     Returns
     -------
@@ -404,8 +410,12 @@ def run_vol_timing_backtest(
     # Retornos simples: la aritmética de la cartera y los costos viven en el
     # mismo espacio (no se mezclan retornos logarítmicos con costos).
     r_simple = np.expm1(ret_arr)
-    ret_vol = pos_vol * r_simple - tc_vol
-    ret_base = pos_base * r_simple - tc_base
+    if credit_cash:
+        rf_p = (1.0 + rf_annual) ** (1.0 / periods_per_year) - 1.0
+    else:
+        rf_p = 0.0
+    ret_vol = pos_vol * r_simple + (1.0 - pos_vol) * rf_p - tc_vol
+    ret_base = pos_base * r_simple + (1.0 - pos_base) * rf_p - tc_base
     ret_bh = pos_bh * r_simple - tc_bh
 
     vol_stats = summarize_returns(ret_vol, periods_per_year, rf_annual)

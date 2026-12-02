@@ -184,7 +184,11 @@ entry_pos = position.shift(1).fillna(0).astype(int)
 # Los retornos de la estrategia se calculan en el espacio logarítmico para
 # coherencia con la construcción de señales y barreras, y luego se convierten
 # a retornos simples para la acumulación y los prints.
-strategy_log_ret = entry_pos * log_ret
+# Tasa libre de riesgo (3 % anual) en log diario: el capital fuera del mercado
+# (``entry_pos == 0``) rinde esa tasa; la posición larga rinde el activo.
+ANNUAL_RF = 0.03
+rf_log_daily = np.log1p(ANNUAL_RF) / TRADING_DAYS
+strategy_log_ret = entry_pos * log_ret + (1 - entry_pos) * rf_log_daily
 strategy_ret = np.expm1(strategy_log_ret)
 
 # Buy & hold en términos logarítmicos, convertido a simples.
@@ -269,9 +273,6 @@ plt.show()
 # Tasa libre de riesgo anualizada (3 % anual) convertida a retorno logarítmico
 # diario para mantener la coherencia con el espacio en el que se calculan
 # los retornos de la estrategia.
-ANNUAL_RF = 0.03
-rf_log_daily = np.log1p(ANNUAL_RF) / TRADING_DAYS
-
 # Excesos de retorno en el espacio logarítmico.
 strategy_excess_log = strategy_log_ret - rf_log_daily
 bh_excess_log       = bh_log_ret       - rf_log_daily

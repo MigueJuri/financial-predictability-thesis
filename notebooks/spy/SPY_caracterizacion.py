@@ -942,10 +942,7 @@ if __name__ == "__main__":
         mu, color=CONFIG["color_mu"], ls="--", lw=1.0, label=rf"$\mu$ = {mu:.5f}"
     )
     ax.set_xlabel("Fecha")
-    ax.set_ylabel("Retorno logarítmico")
-    ax.set_title(
-        f"{CONFIG['ticker']}: retornos diarios y bandas de volatilidad incondicional"
-    )
+    ax.set_ylabel(r"$x_t$")
     ax.legend(loc="lower right", ncol=4)
 
     if CONFIG["save_figures"]:

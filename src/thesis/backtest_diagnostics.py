@@ -1146,7 +1146,9 @@ def validate_pair_backtest(
 
     net_ok = bool(
         np.allclose(
-            results["gross_return"] - results["costs"],
+            results["gross_return"]
+            - results["costs"]
+            + results.get("cash_return", 0.0),
             results["strategy_ret"],
             atol=1e-12,
         )
