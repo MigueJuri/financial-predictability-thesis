@@ -95,11 +95,14 @@ def year_axis(ax: plt.Axes, min_years: float = 2.5) -> bool:
     return True
 
 
-def _install_year_axes() -> None:
+def instalar_year_axis() -> None:
     """Aplica :func:`year_axis` a toda figura justo antes de guardarla.
 
-    Así las figuras de la tesis comparten el mismo eje de fechas sin repetir
-    el código en cada cuaderno.  Es idempotente.
+    Reemplaza ``Figure.savefig`` por una versión que llama a :func:`year_axis`
+    sobre cada eje antes de guardar, para que las figuras de la tesis
+    compartan el eje de fechas sin repetir el código.  Es opt-in: importar
+    :mod:`thesis` no la activa; la llaman los cuadernos en su celda de setup.
+    Es idempotente; :func:`desinstalar_year_axis` la deshace.
     """
     from matplotlib.figure import Figure
 
@@ -113,11 +116,18 @@ def _install_year_axes() -> None:
         return original(self, *args, **kwargs)
 
     savefig._thesis_year_axes = True  # type: ignore[attr-defined]
+    savefig._thesis_original = original  # type: ignore[attr-defined]
     savefig.__doc__ = original.__doc__
     Figure.savefig = savefig  # type: ignore[method-assign]
 
 
-_install_year_axes()
+def desinstalar_year_axis() -> None:
+    """Restaura el ``Figure.savefig`` original (deshace :func:`instalar_year_axis`)."""
+    from matplotlib.figure import Figure
+
+    original = getattr(Figure.savefig, "_thesis_original", None)
+    if original is not None:
+        Figure.savefig = original  # type: ignore[method-assign]
 
 
 # =============================================================================

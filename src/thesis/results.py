@@ -473,7 +473,7 @@ def _atexit_publish() -> None:
     """Hook de ``atexit``: publica automáticamente si está habilitado."""
     if not _config.PUBLISH_RESULTS_TO_LEDGER:
         return
-    if os.environ.get("THESIS_PUBLISH_RESULTS", "1").lower() in ("0", "false", "no"):
+    if os.environ.get("THESIS_PUBLISH_RESULTS", "0").lower() in ("0", "false", "no"):
         return
     if not GLOBAL_REGISTRY.records():
         return

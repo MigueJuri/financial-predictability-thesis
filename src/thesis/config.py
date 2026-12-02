@@ -11,8 +11,6 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-import numpy as np
-
 TICKER: str = "SPY"
 START: str = "1993-01-01"
 END: str = "2026-01-01"
@@ -66,11 +64,11 @@ THESIS_REPO_DIR: Path | None = (
     else None
 )
 
-#: Publicar automáticamente métricas registradas al terminar el proceso.
+#: Publicar al terminar el proceso las métricas encoladas con
+#: ``publish(..., auto_commit=False)``.  Desactivado por defecto: importar el
+#: paquete no debe escribir el ledger; se activa con ``THESIS_PUBLISH_RESULTS=1``.
 PUBLISH_RESULTS_TO_LEDGER: bool = (
-    os.environ.get("THESIS_PUBLISH_RESULTS", "1").lower() in ("1", "true", "yes")
+    os.environ.get("THESIS_PUBLISH_RESULTS", "0").lower() in ("1", "true", "yes")
 )
 
-# Reproducibilidad para consumidores del estado global de numpy.
-np.random.seed(SEED)
 

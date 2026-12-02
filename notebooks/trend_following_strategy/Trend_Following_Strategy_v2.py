@@ -38,6 +38,8 @@ if str(_SRC) not in sys.path:
 #: Estilo de la tesis (155 mm, 12 pt, usetex); re-ejecutar tras editarlo.
 STYLE = _ROOT / "styles" / "thesis.mplstyle"
 plt.style.use(STYLE)
+from thesis.plotting import instalar_year_axis
+instalar_year_axis()  # años en los ejes de fecha al guardar
 W = plt.rcParams["figure.figsize"][0]  # \textwidth en pulgadas
 
 #: Figuras de este cuaderno: ``figures/Trend_Following_Strategy_v2/`` en la raíz del repositorio.

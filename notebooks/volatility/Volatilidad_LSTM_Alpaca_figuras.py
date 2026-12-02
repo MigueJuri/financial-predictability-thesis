@@ -200,6 +200,8 @@ if __name__ == "__main__":
 
     # ---- Figuras ---------------------------------------------------------
     plt.style.use(nb._ROOT / "styles" / "thesis.mplstyle")
+    from thesis.plotting import instalar_year_axis
+    instalar_year_axis()  # años en los ejes de fecha al guardar
     W = plt.rcParams["figure.figsize"][0]
     FIG_DIR = nb._ROOT / "figures" / "Volatilidad_LSTM_Alpaca"
     FIG_DIR.mkdir(parents=True, exist_ok=True)
