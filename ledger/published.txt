@@ -1,0 +1,41 @@
+# result_id que cita la tesis; validate_record los publica.
+# Mantener con scripts/ledger_mark_cited.py.
+19169c7b15c39c4e  # Bitcoin · beta · q=0.10
+1046d17ed6e9c720  # Bitcoin · beta · q=0.50
+dbc8d8453d1d277e  # Bitcoin · beta · q=0.90
+00be9966a4902b04  # Pair Trading · MI KSG · CPT–UDR
+f6e8fae9a97264a1  # Pair Trading · MI KSG · DHI–LEN
+fa8d33e1db5a3edd  # Pair Trading · MI KSG · DHI–PHM
+a3d9ca35386f0eee  # Pair Trading · MI KSG · ESS–UDR
+7770185568173f26  # Pair Trading · MI KSG · ESS–VMRK
+67845d58391d67d2  # Pair Trading · MI KSG · FITB–HBAN
+07ea857b511a958d  # Pair Trading · MI KSG · FRT–REG
+b103c06488a014ba  # Pair Trading · MI KSG · KIM–REG
+571cd1fb28c5c48c  # Pair Trading · MI KSG · MET–PRU
+3f484bd1e162fac7  # Pair Trading · MI KSG · UDR–VMRK
+84b3ccb92508ee0d  # Pair Trading · Pearson · CPT–MAA
+d576b665cc5d53b9  # Pair Trading · Pearson · CPT–UDR
+551e6bf994521ae1  # Pair Trading · Pearson · CPT–VMRK
+b64ac366b29a5cfd  # Pair Trading · Pearson · CVX–XOM
+c32a7d40e98b41fc  # Pair Trading · Pearson · ESS–UDR
+10b7c59386220ada  # Pair Trading · Pearson · ESS–VMRK
+e2e9239791df56e2  # Pair Trading · Pearson · FRT–KIM
+7ce605a5940186fe  # Pair Trading · Pearson · FRT–REG
+9646914e4c8073f7  # Pair Trading · Pearson · KIM–REG
+87703ac8e847faab  # Pair Trading · Pearson · UDR–VMRK
+7d6d5c57b67c1e0d  # Pair Trading · adf_pvalue · UDR–VMRK
+df74913930132702  # Pair Trading · max_drawdown · Estrategia pair trading
+f99ff221ee5e8919  # Pair Trading · sharpe · Buy & hold SPY
+fb7897586d286844  # Pair Trading · sharpe · Estrategia pair trading
+0cc5943a09c2436f  # Pair Trading · theta · OU
+9cb9d11ff4198a13  # SPY · Exceso de curtosis · observado
+95166da1281b7da8  # SPY · curtosis (exceso) · Retorno logarítmico
+032124d37990df0a  # SPY · sigma · Normal
+35b7399963cc3f34  # Trend Following · ann_return · Buy & Hold
+f343d5b4400a88dd  # Trend Following · ann_return · Strategy
+95ac21affef187f0  # Trend Following · maxdd · Buy & Hold
+d6827a514d1c92c0  # Trend Following · maxdd · Strategy
+f61f3f819e36030d  # Trend Following · sharpe · Buy & Hold
+c62a49dfbe76ccb0  # Trend Following · sharpe · Strategy
+ac8ff8dd376e59ee  # Trend Following · vol · Buy & Hold
+0473bba327e74cf8  # Trend Following · vol · Strategy

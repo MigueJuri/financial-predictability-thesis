@@ -46,6 +46,32 @@ _UNKNOWN: str = "unknown"
 #: Estados válidos de un record.
 VALID_STATUSES: tuple[str, ...] = ("published", "candidate", "deprecated", "rejected")
 
+#: Lista versionada de ``result_id`` que cita la tesis (uno por línea; ``#``
+#: inicia un comentario).  :func:`validate_record` los promueve a
+#: ``published``, de modo que volver a correr un cuaderno no los devuelve a
+#: ``candidate``.  Se mantiene con ``scripts/ledger_mark_cited.py``.
+PUBLISHED_IDS_PATH: Path = _config._PROJECT_ROOT / "ledger" / "published.txt"
+
+_PUBLISHED_CACHE: dict[tuple[str, float], frozenset[str]] = {}
+
+
+def load_published_ids(path: Path | str | None = None) -> frozenset[str]:
+    """Lee la lista de ``result_id`` publicados (vacía si el archivo no existe)."""
+    path = Path(path) if path is not None else PUBLISHED_IDS_PATH
+    if not path.exists():
+        return frozenset()
+    key = (str(path), path.stat().st_mtime)
+    if key not in _PUBLISHED_CACHE:
+        ids = set()
+        for line in path.read_text(encoding="utf-8").splitlines():
+            token = line.split("#", 1)[0].strip()
+            if token:
+                ids.add(token)
+        _PUBLISHED_CACHE.clear()
+        _PUBLISHED_CACHE[key] = frozenset(ids)
+    return _PUBLISHED_CACHE[key]
+
+
 #: Patrón de "token largo": 20+ caracteres alfanuméricos (posible secreto).
 _LONG_TOKEN_PATTERN = re.compile(r"\b[A-Za-z0-9-_]{20,}\b")
 
@@ -310,6 +336,14 @@ def validate_record(record: ResultRecord) -> tuple[ResultRecord, list[str]]:
         data["status"] = "candidate"
         issues.append(f"missing_metadata: {', '.join(missing)}")
         data["notes"] = _concat_notes(data.get("notes"), f"missing_metadata: {', '.join(missing)}")
+
+    # Citados por la tesis: ``published`` salvo que falten campos o se rechacen.
+    if (
+        not missing
+        and data["status"] != "rejected"
+        and data["result_id"] in load_published_ids()
+    ):
+        data["status"] = "published"
 
     # Fechas.
     if data.get("execution_date") == _UNKNOWN:

@@ -8,6 +8,7 @@ protocolo correctos.  Los experimentos sin adapter cerrado se marcan como
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -29,9 +30,12 @@ _METRIC_UNITS: dict[str, str] = {
     "MZ_alpha": "adimensional",
     "MZ_beta": "adimensional",
     "MZ_F_pval": "adimensional",
-    "total_return": "adimensional",
+    "total_return": "fracción",
     "sharpe": "adimensional",
-    "maxdd": "adimensional",
+    "maxdd": "fracción",
+    "max_drawdown": "fracción",
+    "ann_return": "fracción",
+    "vol": "fracción",
     "calmar": "adimensional",
     "sharpe_improvement": "adimensional",
     "sharpe_vs_bh": "adimensional",
@@ -42,6 +46,77 @@ _METRIC_LABELS: dict[str, str] = {
     "R2": "R²",
     "Dir_Acc": "Directional Accuracy",
 }
+
+
+#: Contextos entre paréntesis que en realidad son la unidad de la métrica.
+_UNIT_LABELS: dict[str, str] = {"USD": "USD", "%": "%", "nats": "nats", "sesiones": "sesiones", "años": "años"}
+
+#: Reglas (regex sobre el nombre en minúsculas → unidad) para métricas que no
+#: están en :data:`_METRIC_UNITS`.  Se evalúan en orden; gana la primera.
+_UNIT_RULES: tuple[tuple[str, str], ...] = (
+    (r"p[-_ ]?val|p-valor|pvalue", "adimensional"),
+    (r"^mi ksg", "nats"),
+    (r"half_life|vida media", "sesiones"),
+    (r"_years$|tau_years", "años"),
+    (r"^(close|piso|price_(min|max))", "USD"),
+    (r"^(observaciones|n|trades)$|^n_", "conteo"),
+    (
+        (
+            r"^(pearson|spearman|r2|r²|ari|ami|v_measure|weighted_purity|normalized_entropy"
+            r"|mean_hhi|hhi|entropy|acf|beta|alpha|z_score|sharpe|hedge_ratio|ou_r_squared"
+            r"|asimetr|exceso de curtosis|grados de libertad|adf_statistic|hit_rate|f\d"
+            r"|max_corr|mean_avg_corr|median_corr|bootstrap_(point|median|ci)|calmar"
+            r"|precision|recall)"
+        ),
+        "adimensional",
+    ),
+)
+
+
+def _split_label(label: str) -> tuple[str, str | None]:
+    """Separa ``"métrica (contexto)"`` en ``("métrica", "contexto")``.
+
+    Respeta paréntesis anidados (``"resid_ma (Pico P1 (2014-04-04))"``).  Sin
+    paréntesis final devuelve ``(label, None)``.
+    """
+    label = label.strip()
+    if not label.endswith(")"):
+        return label, None
+    depth = 0
+    for i in range(len(label) - 1, -1, -1):
+        if label[i] == ")":
+            depth += 1
+        elif label[i] == "(":
+            depth -= 1
+            if depth == 0:
+                metric = label[:i].strip()
+                return (metric, label[i + 1 : -1].strip()) if metric else (label, None)
+    return label, None
+
+
+def _infer_unit(metric_name: str, value: Any) -> str:
+    """Unidad de una métrica: tabla explícita, luego ``%`` en el valor, luego reglas."""
+    if metric_name in _METRIC_UNITS:
+        return _METRIC_UNITS[metric_name]
+    if isinstance(value, str) and value.strip().endswith("%"):
+        return "%"
+    name = metric_name.lower().strip()
+    for pattern, unit in _UNIT_RULES:
+        if re.search(pattern, name):
+            return unit
+    return _UNKNOWN
+
+
+def _sample_size_from_row(row: pd.Series, payload: dict[str, Any]) -> int | str:
+    """``sample_size`` desde una columna ``n``/``N`` de la fila o del payload."""
+    for col in ("n", "N", "n_obs"):
+        if col in row.index and pd.notna(row[col]):
+            try:
+                return int(row[col])
+            except (TypeError, ValueError):
+                break
+    size = payload.get("sample_size")
+    return int(size) if isinstance(size, (int, np.integer)) else _UNKNOWN
 
 
 def _coerce_str(value: Any) -> str:
@@ -326,8 +401,15 @@ def _generic_dataframe_adapter(
                 model_col = col
                 break
 
+        # Formato largo: una columna de etiquetas y una ``value``.  La etiqueta
+        # (``"alpha (q=0.10)"``) es la métrica, con el contexto entre paréntesis
+        # como modelo o, si es una unidad, como ``unit``.
+        value_cols = [c for c in df.columns if c != model_col]
+        long_format = model_col is not None and value_cols == ["value"]
+
         for _, row in df.iterrows():
             model = str(row.get(model_col, _UNKNOWN)) if model_col else _UNKNOWN
+            sample_size = _sample_size_from_row(row, payload)
             for metric_name in df.columns:
                 if metric_name == model_col:
                     continue
@@ -337,20 +419,33 @@ def _generic_dataframe_adapter(
                     # un benchmark): no se publica una fila con ``nan``.
                     continue
                 label = _METRIC_LABELS.get(metric_name, metric_name)
-                rec = ResultRecord(
-                    result_id=derive_result_id(
-                        chapter=chapter,
-                        experiment=experiment,
-                        metric_name=label,
-                        model=model,
-                        fingerprint={"row": int(_), "metric": metric_name},
-                    ),
+                # El ``result_id`` se deriva siempre igual que antes de separar
+                # la etiqueta, para que los ids ya citados no cambien.
+                result_id = derive_result_id(
                     chapter=chapter,
                     experiment=experiment,
                     metric_name=label,
-                    metric_value=value,
-                    unit=_METRIC_UNITS.get(metric_name, _UNKNOWN),
                     model=model,
+                    fingerprint={"row": int(_), "metric": metric_name},
+                )
+                rec_metric, rec_model, unit = label, model, None
+                if long_format:
+                    rec_metric, context = _split_label(model)
+                    rec_model = _UNKNOWN
+                    if context is not None:
+                        if context in _UNIT_LABELS:
+                            unit = _UNIT_LABELS[context]
+                        else:
+                            rec_model = context
+                rec = ResultRecord(
+                    result_id=result_id,
+                    chapter=chapter,
+                    experiment=experiment,
+                    metric_name=rec_metric,
+                    metric_value=value,
+                    unit=unit or _infer_unit(rec_metric, value),
+                    sample_size=sample_size,
+                    model=rec_model,
                     asset=config.get("ticker", _UNKNOWN),
                     data_period=data_period,
                     train_dates=train_dates,
