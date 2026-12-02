@@ -194,8 +194,47 @@ _HPO_KEYS: tuple[str, ...] = (
 #: Parámetros del espacio muestreados en escala logarítmica.
 _LOG_PARAMS: frozenset[str] = frozenset({"lr", "weight_decay"})
 
+#: Directorio raíz de los artefactos de este cuaderno.  Cada corrida escribe
+#: en ``LSTM_DIR / <fingerprint>/`` (ver :func:`config_fingerprint`), de modo que
+#: el resultado no depende del directorio de trabajo.
+LSTM_DIR: Path = DATA_DIR / "volatility_lstm"
+
 #: Directorio raíz de los estudios de Optuna de este cuaderno.
-HPO_DIR: Path = DATA_DIR / "volatility_lstm" / "hpo"
+HPO_DIR: Path = LSTM_DIR / "hpo"
+
+#: Claves que definen el modelo entrenado (entran en :func:`config_fingerprint`).
+#: El suavizado y el backtest son post-proceso y quedan fuera.
+_FINGERPRINT_KEYS: tuple[str, ...] = (
+    "ticker",
+    "start_date",
+    "end_date",
+    "train_end",
+    "val_end",
+    "lookback",
+    "forecast_horizon",
+    "linex_b",
+    "features",
+    "hidden",
+    "dropout",
+    "batch_size",
+    "lr",
+    "weight_decay",
+    "min_epochs",
+    "max_epochs",
+    "patience",
+    "grad_clip",
+)
+
+#: Rutas de salida que, si son relativas, se reubican en ``LSTM_DIR / <fp>/``.
+_OUTPUT_PATH_KEYS: tuple[str, ...] = (
+    "model_path",
+    "scaler_path",
+    "metrics_path",
+    "report_path",
+    "config_path",
+    "target_scaler_path",
+    "inference_path",
+)
 
 #: Descargas ya hechas (el HPO prepara los datos en cada trial).
 _RAW_CACHE: dict[tuple[str, str], pd.DataFrame] = {}
@@ -207,12 +246,31 @@ def _merge_config(config: dict[str, Any] | None = None) -> dict[str, Any]:
 
     ``inference_path`` se deriva de ``model_path`` (mismo directorio, nombre
     ``inference.pkl``) cuando no se indica explícitamente, de modo que el
-    artefacto de inferencia viaja siempre junto al modelo entrenado.
+    artefacto de inferencia viaja siempre junto al modelo entrenado.  Las
+    rutas de salida relativas se reubican en ``cache_dir =
+    LSTM_DIR / config_fingerprint(cfg)``; las absolutas se respetan.
     """
     cfg = {**CONFIG, **(config or {})}
     if "inference_path" not in (config or {}):
         cfg["inference_path"] = str(Path(cfg["model_path"]).with_name("inference.pkl"))
+    cache_dir = LSTM_DIR / config_fingerprint(cfg)
+    cfg["cache_dir"] = str(cache_dir)
+    for key in _OUTPUT_PATH_KEYS:
+        path = Path(cfg[key])
+        cfg[key] = str(path if path.is_absolute() else cache_dir / path.name)
     return cfg
+
+
+def config_fingerprint(cfg: dict[str, Any]) -> str:
+    """Hash SHA-256 (16 hex) de las claves que definen el modelo entrenado.
+
+    Incluye :data:`SEED`.  Las rutas, el suavizado y el backtest quedan fuera
+    para que cambiar el post-proceso no invalide el modelo guardado.
+    """
+    payload = {k: cfg.get(k) for k in _FINGERPRINT_KEYS}
+    payload["seed"] = SEED
+    text = json.dumps(payload, sort_keys=True, default=str)
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
 # %%
@@ -387,6 +445,8 @@ def prepare_data(config: dict[str, Any] | None = None) -> dict[str, Any]:
         las secuencias.
     """
     cfg = _merge_config(config)
+    for key in ("config_path", "scaler_path", "target_scaler_path"):
+        Path(cfg[key]).parent.mkdir(parents=True, exist_ok=True)
 
     with open(cfg["config_path"], "w") as f:
         json.dump(
@@ -551,6 +611,8 @@ def train_and_infer(
         ``model``, ``history`` y ``har``.
     """
     cfg = _merge_config(config)
+    for key in ("model_path", "inference_path"):
+        Path(cfg[key]).parent.mkdir(parents=True, exist_ok=True)
     if prepared is None:
         raise ValueError("train_and_infer requiere el diccionario 'prepared'.")
 
