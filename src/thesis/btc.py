@@ -89,7 +89,14 @@ BTC_BOTTOMS: tuple[str, ...] = (
 MTGOX_PEAK_DATE: str = "2011-06-08"
 MTGOX_PEAK_CLOSE: float = 31.90
 
-_QUANTILE_COLORS: dict[float, str] = {0.10: pal.GREEN, 0.50: pal.BLUE, 0.90: pal.ROSE}
+#: Color de cada cuantil como nombre de atributo de :mod:`thesis.palette`
+#: (se resuelve al dibujar, ver :func:`_quantile_color`).
+_QUANTILE_COLORS: dict[float, str] = {0.10: "GREEN", 0.50: "BLUE", 0.90: "ROSE"}
+
+
+def _quantile_color(q: float) -> str:
+    """Color actual de la paleta para el cuantil ``q``."""
+    return getattr(pal, _QUANTILE_COLORS.get(q, "GRID"))
 _QUANTILE_STYLES: dict[float, str] = {0.10: "--", 0.50: "-.", 0.90: "--"}
 
 
@@ -730,7 +737,7 @@ def plot_btc_quantreg(
         reg_df.index,
         reg_df["close"],
         label="Cierre de BTC",
-        color="black",
+        color=pal.INK,
         alpha=0.7,
         linewidth=1,
     )
@@ -745,7 +752,7 @@ def plot_btc_quantreg(
         reg_df.index,
         reg_df["close"],
         label="Cierre de BTC",
-        color="black",
+        color=pal.INK,
         alpha=0.6,
         linewidth=1,
     )
@@ -754,7 +761,7 @@ def plot_btc_quantreg(
             reg_df.index,
             res["prediction"],
             label=f"Reg. percentil {int(q * 100)}",
-            color=_QUANTILE_COLORS.get(q, "gray"),
+            color=_quantile_color(q),
             linestyle=_QUANTILE_STYLES.get(q, "--"),
             linewidth=2,
         )
@@ -801,7 +808,7 @@ def plot_btc_quantreg(
         reg_df["days"],
         reg_df["close"],
         label="Cierre de BTC",
-        color="black",
+        color=pal.INK,
         alpha=0.6,
         linewidth=1,
     )
@@ -810,7 +817,7 @@ def plot_btc_quantreg(
             reg_df["days"],
             res["prediction"],
             label=f"Reg. percentil {int(q * 100)}",
-            color=_QUANTILE_COLORS.get(q, "gray"),
+            color=_quantile_color(q),
             linestyle=_QUANTILE_STYLES.get(q, "--"),
             linewidth=2,
         )

@@ -175,18 +175,6 @@ CONFIG: dict[str, Any] = {
     "xlim_log": 0.10,
     "log_price_ticks": [25, 50, 100, 200, 400, 800],
     "band_ks": (1.0, 2.0, 3.0, 5.0),
-    # --- Figuras: colores ---
-    "color_price": "C0",
-    "color_hist": pal.CYAN,
-    "color_normal": pal.ROSE,
-    "color_student": pal.BLUE,
-    "color_band": pal.GREY,
-    "color_vol": pal.PURPLE,
-    "color_high_vol": pal.ROSE,
-    "color_sigma1": pal.YELLOW,
-    "color_sigma2": pal.ROSE,
-    "color_mu": pal.BLUE,
-    "color_return_ma": "C3",
     # --- Salida ---
     "save_figures": True,
     "show_figure": True,
@@ -242,7 +230,7 @@ if __name__ == "__main__":
         price_smooth.index,
         price_smooth.values,
         linewidth=1.2,
-        color=CONFIG["color_price"],
+        color=pal.BLUE,
     )
     # ax_lin.set_title("Escala lineal")
     ax_lin.set_xlabel("Fecha")
@@ -259,7 +247,7 @@ if __name__ == "__main__":
         price_smooth.index,
         price_smooth.values,
         linewidth=1.2,
-        color=CONFIG["color_price"],
+        color=pal.BLUE,
     )
     ax_log.set_yscale("log")
     # ax_log.set_title("Escala logarítmica")
@@ -341,14 +329,14 @@ if __name__ == "__main__":
         bins=CONFIG["bins"],
         density=True,
         alpha=0.6,
-        color=CONFIG["color_hist"],
+        color=pal.CYAN,
         label="Histograma",
         zorder=1,
     )
     ax_lin.plot(
         grid_lin,
         stats.norm.pdf(grid_lin, params["mu"], params["sigma"]),
-        color=CONFIG["color_normal"],
+        color=pal.ROSE,
         linewidth=1.8,
         label="Normal",
         zorder=4,
@@ -356,7 +344,7 @@ if __name__ == "__main__":
     ax_lin.plot(
         grid_lin,
         stats.t.pdf(grid_lin, params["df"], params["loc"], params["scale"]),
-        color=CONFIG["color_student"],
+        color=pal.BLUE,
         linestyle="--",
         linewidth=1.8,
         label=rf"t-Student ($\nu$={params['df']:.1f})",
@@ -382,14 +370,14 @@ if __name__ == "__main__":
         bins=CONFIG["bins"],
         density=True,
         alpha=0.6,
-        color=CONFIG["color_hist"],
+        color=pal.CYAN,
         label="Histograma",
         zorder=1,
     )
     ax_log.plot(
         grid_log,
         stats.norm.pdf(grid_log, params["mu"], params["sigma"]),
-        color=CONFIG["color_normal"],
+        color=pal.ROSE,
         linewidth=1.8,
         label="Normal",
         zorder=4,
@@ -397,7 +385,7 @@ if __name__ == "__main__":
     ax_log.plot(
         grid_log,
         stats.t.pdf(grid_log, params["df"], params["loc"], params["scale"]),
-        color=CONFIG["color_student"],
+        color=pal.BLUE,
         linestyle="--",
         linewidth=1.8,
         label=rf"t-Student ($\nu$={params['df']:.1f})",
@@ -558,7 +546,7 @@ if __name__ == "__main__":
         np.arange(len(ci_r)),
         -ci_r,
         ci_r,
-        color=CONFIG["color_band"],
+        color=pal.GREY,
         alpha=0.7,
         label=rf"IC {1 - alpha:.0%}".replace("%", r"\%"),
     )
@@ -585,7 +573,7 @@ if __name__ == "__main__":
         np.arange(len(acf_sq)),
         -ci_sq,
         ci_sq,
-        color=CONFIG["color_band"],
+        color=pal.GREY,
         alpha=0.7,
         label=rf"IC {1 - alpha:.0%}".replace("%", r"\%"),
     )
@@ -650,7 +638,7 @@ if __name__ == "__main__":
         r_2,
         bins=freedman_diaconis_bins(r_2),
         density=True,
-        color=CONFIG["color_hist"],
+        color=pal.CYAN,
         label="Histograma",
     )
     ax_lin.plot(
@@ -661,7 +649,7 @@ if __name__ == "__main__":
             loc=squared_params["lognorm_loc"],
             scale=squared_params["lognorm_scale"],
         ),
-        color=CONFIG["color_normal"],
+        color=pal.ROSE,
         linewidth=1.8,
         linestyle="--",
         alpha = 0.8,
@@ -684,7 +672,7 @@ if __name__ == "__main__":
         r_2_log,
         bins=freedman_diaconis_bins(r_2_log),
         density=True,
-        color=CONFIG["color_hist"],
+        color=pal.CYAN,
         label="Histograma",
     )
     ax_log.plot(
@@ -694,7 +682,7 @@ if __name__ == "__main__":
             squared_params["log_mu"],
             squared_params["log_sigma"],
         ),
-        color=CONFIG["color_normal"],
+        color=pal.ROSE,
         linewidth=1.8,
         linestyle="--",
         alpha = 0.8,
@@ -787,13 +775,13 @@ if __name__ == "__main__":
         volatility.index,
         volatility.values,
         linewidth=0.8,
-        color=CONFIG["color_vol"],
+        color=pal.PURPLE,
         label=rf"Volatilidad EMA ($\lambda$={CONFIG['lambda_ewma']})",
     )
     ax_vol.axhline(
         vol_threshold,
         linestyle="--",
-        color=CONFIG["color_high_vol"],
+        color=pal.ROSE,
         alpha=0.6,
         linewidth=1.0,
         label=f"Percentil {CONFIG['vol_quantile']:.0%} = {vol_threshold:.1%}".replace("%", r"\%"),
@@ -807,7 +795,7 @@ if __name__ == "__main__":
         price.index,
         price.values,
         linewidth=1.0,
-        color=CONFIG["color_price"],
+        color=pal.BLUE,
         label=CONFIG["ticker"],
     )
     ax_price.fill_between(
@@ -815,7 +803,7 @@ if __name__ == "__main__":
         price.min(),
         price.max(),
         where=high_vol_mask.values,
-        color=CONFIG["color_high_vol"],
+        color=pal.ROSE,
         alpha=0.18,
         interpolate=True,
         label=rf"$\sigma_t$ > percentil {CONFIG['vol_quantile']:.0%}".replace("%", r"\%"),
@@ -856,7 +844,7 @@ if __name__ == "__main__":
         ewma_mean.index,
         ewma_mean.values,
         linewidth=0.8,
-        color=CONFIG["color_mu"],
+        color=pal.BLUE,
     )
     ax_mean.text(
         0.02,
@@ -878,7 +866,7 @@ if __name__ == "__main__":
         volatility.index,
         volatility.values,
         linewidth=0.8,
-        color=CONFIG["color_vol"],
+        color=pal.PURPLE,
     )
     ax_vol.text(
         0.02,
@@ -933,7 +921,7 @@ if __name__ == "__main__":
         log_ret.index,
         mu - sigma, 
         mu + sigma,
-        color=CONFIG["color_sigma1"],
+        color=pal.YELLOW,
         alpha=0.35,
         label=r"$\pm 1\sigma$",
     )
@@ -941,12 +929,12 @@ if __name__ == "__main__":
         log_ret.index,
         mu - 2 * sigma,
         mu + 2 * sigma,
-        color=CONFIG["color_sigma2"],
+        color=pal.ROSE,
         alpha=0.18,
         label=r"$\pm 2\sigma$",
     )
     ax.axhline(
-        mu, color=CONFIG["color_mu"], ls="--", lw=1.0, label=rf"$\mu$ = {mu:.5f}"
+        mu, color=pal.BLUE, ls="--", lw=1.0, label=rf"$\mu$ = {mu:.5f}"
     )
     ax.set_xlabel("Fecha")
     ax.set_ylabel(r"$x_t$")
@@ -990,7 +978,7 @@ if __name__ == "__main__":
     ax.plot(
         log_ret_ma.index,
         log_ret_ma.values,
-        color=CONFIG["color_return_ma"],
+        color=pal.YELLOW,
         linewidth=1.2,
         label=(
             f"Media móvil de {CONFIG['return_ma_years']} años "
@@ -998,7 +986,7 @@ if __name__ == "__main__":
     )
     ax.axhline(
         historical_mean,
-        color=CONFIG["color_mu"],
+        color=pal.BLUE,
         linestyle="--",
         linewidth=1.0,
         label=f"Promedio histórico = {historical_mean:.2%}".replace("%", r"\%"),

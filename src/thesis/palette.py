@@ -42,6 +42,8 @@ GREEN_DARK = "#1B6626"
 #: Neutros para ejes, referencias y texto.
 INK = "#222222"
 GRID = "#666666"
+#: Fondo (papel): separadores, celdas vacías y bordes entre barras.
+PAPER = "#FFFFFF"
 
 #: Ciclo por defecto (idéntico a ``axes.prop_cycle`` del estilo).
 CYCLE: list[str] = [BLUE, ROSE, GREEN, YELLOW, CYAN, PURPLE, GREY]

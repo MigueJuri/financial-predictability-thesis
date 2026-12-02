@@ -721,9 +721,12 @@ fig = plot_sector_reordered_matrix(
     cluster_labels_visible=False,
     separator_color=None,
     figsize=(0.49 * W, 0.46 * W),
-    cbar_fontsize=9,
     cbar_fraction=0.05,
 )
+# Barra de color a 9 pt para que quepa a media columna (ajuste in situ).
+_cbar = fig.axes[-1]
+_cbar.tick_params(labelsize=9)
+_cbar.yaxis.label.set_size(9)
 fig.savefig(FIG_DIR / "mi_sp500_leaf_order_matrix_half.pdf")
 
 # %%

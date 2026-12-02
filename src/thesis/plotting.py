@@ -236,7 +236,7 @@ def plot_correlation_matrix(
         ix = int(np.argmin(np.abs(np.asarray(lookbacks) - mark_cell[0])))
         iy = int(np.argmin(np.abs(np.asarray(lookaheads) - mark_cell[1])))
         celda = ax.add_patch(
-            plt.Rectangle((ix, iy), 1, 1, fill=False, edgecolor="black", linewidth=1.5)
+            plt.Rectangle((ix, iy), 1, 1, fill=False, edgecolor=pal.INK, linewidth=1.5)
         )
     else:
         celda = None
@@ -371,8 +371,8 @@ def plot_scatter_grid(
                     first_scatter = scatter
             else:
                 ax.scatter(data.iloc[:, 0], data.iloc[:, 1], **kwargs)
-            ax.axhline(0, color="black", lw=0.8, alpha=0.6)
-            ax.axvline(0, color="black", lw=0.8, alpha=0.6)
+            ax.axhline(0, color=pal.INK, lw=0.8, alpha=0.6)
+            ax.axvline(0, color=pal.INK, lw=0.8, alpha=0.6)
             if i == last_row:
                 ax.set_xlabel(f"{feature_label}{feature_format(fw)}")
             if j == 0:
@@ -496,7 +496,7 @@ def plot_feature_boxplots(
             width=0.6,
             fliersize=3,
         )
-        ax_box.axhline(0, color="black", lw=1, ls="--", alpha=0.7)
+        ax_box.axhline(0, color=pal.INK, lw=1, ls="--", alpha=0.7)
         # La etiqueta del eje X se muestra debajo de la figura inferior.
         ax_box.tick_params(labelbottom=False)
         ax_box.set_xlabel("")
@@ -508,13 +508,13 @@ def plot_feature_boxplots(
 
             grid = np.linspace(sorted_feat[0], sorted_feat[-1], 512)
             dens = gaussian_kde(sorted_feat)(grid)
-            ax_ecdf.plot(grid, dens, color="C0", lw=1.5)
-            ax_ecdf.fill_between(grid, dens, color="C0", alpha=0.2, lw=0)
+            ax_ecdf.plot(grid, dens, color=pal.BLUE, lw=1.5)
+            ax_ecdf.fill_between(grid, dens, color=pal.BLUE, alpha=0.2, lw=0)
             ax_ecdf.set_ylim(0.0, 1.1 * dens.max())
             ax_ecdf.set_ylabel("Densidad")
         else:
             ecdf_y = np.arange(1, len(sorted_feat) + 1) / len(sorted_feat)
-            ax_ecdf.plot(sorted_feat, ecdf_y, color="C0", lw=1.5)
+            ax_ecdf.plot(sorted_feat, ecdf_y, color=pal.BLUE, lw=1.5)
             ax_ecdf.set_ylim(0.0, 1.05)
             ax_ecdf.set_ylabel("Frec. acum.")
         ax_ecdf.set_xlim(sorted_feat[0], sorted_feat[-1])
@@ -533,7 +533,7 @@ def plot_feature_boxplots(
             width=0.6,
             fliersize=3,
         )
-        ax.axhline(0, color="black", lw=1, ls="--", alpha=0.7)
+        ax.axhline(0, color=pal.INK, lw=1, ls="--", alpha=0.7)
         ax.set_xlabel(x_label_full)
         ax.set_ylabel(y_label)
 
@@ -602,14 +602,14 @@ def plot_cross_sectional_curves(
     (promedio,) = ax.plot(
         tau,
         avg_corr,
-        color="black",
+        color=pal.INK,
         linewidth=2.5,
         linestyle="--",
         # marker="o",
         markersize=6,
         label=avg_label,
     )
-    cero = ax.axhline(0, color="gray", linewidth=0.8, linestyle="--")
+    cero = ax.axhline(0, color=pal.GRID, linewidth=0.8, linestyle="--")
 
     ax.set_xlabel(xlabel)
     ax.set_ylabel(ylabel)
@@ -725,7 +725,7 @@ def plot_cluster_sector_composition(
         stacked=True,
         ax=ax,
         **({"colormap": palette} if palette else {"color": pal.categorical(shares.shape[1])}),
-        edgecolor="white",
+        edgecolor=pal.PAPER,
         linewidth=0.5,
     )
     ax.set_xlim(0, 1)
@@ -758,7 +758,7 @@ def plot_cluster_sector_summary(
         y="purity",
         kind="bar",
         ax=axes[0],
-        color="C0",
+        color=pal.BLUE,
         legend=False,
     )
     axes[0].set_ylim(0, 1)
@@ -769,7 +769,7 @@ def plot_cluster_sector_summary(
         y="norm_entropy",
         kind="bar",
         ax=axes[1],
-        color="C1",
+        color=pal.ROSE,
         legend=False,
     )
     axes[1].set_ylim(0, 1)
@@ -780,7 +780,7 @@ def plot_cluster_sector_summary(
         y="hhi",
         kind="bar",
         ax=axes[2],
-        color="C2",
+        color=pal.GREEN,
         legend=False,
     )
     axes[2].set_ylim(0, 1)
@@ -803,12 +803,11 @@ def plot_sector_reordered_matrix(
     figsize: tuple[float, float] | None = None,
     title: str = "Matriz ordenada por cluster",
     cbar_label: str = "Valor",
-    separator_color: str = "white",
+    separator_color: str | None = pal.PAPER,
     sector_labels_visible: bool = False,
     cluster_labels_visible: bool = True,
     xlabel: str = "Clusters",
     order: list[str] | None = None,
-    cbar_fontsize: float | None = None,
     cbar_fraction: float = 0.15,
     ax: plt.Axes | None = None,
     gids: dict[str, str] | None = None,
@@ -854,9 +853,6 @@ def plot_sector_reordered_matrix(
         sean comparables fila a fila.
     cmap : str
         Paleta; por defecto ``thesis_seq`` para compartir entre métricas.
-    cbar_fontsize : float, opcional
-        Tamaño de fuente de los ticks y la etiqueta de la barra de color;
-        por defecto el del estilo.
     cbar_fraction : float
         Fracción del ancho que ocupa la barra de color (como en
         ``Figure.colorbar``); menor valor deja más lugar a la matriz.
@@ -919,7 +915,7 @@ def plot_sector_reordered_matrix(
     if isinstance(cmap, str):
         cmap = plt.get_cmap(cmap)
     cmap = cmap.copy()
-    cmap.set_bad("white")
+    cmap.set_bad(pal.PAPER)
 
     # Escala medida: se ignoran los NaN de la diagonal.
     valores = ordered_matrix.to_numpy(dtype=float)
@@ -937,12 +933,9 @@ def plot_sector_reordered_matrix(
         vmin=vmin,
         vmax=vmax,
     )
-    cbar = fig.colorbar(
+    fig.colorbar(
         im, ax=ax, label=cbar_label, shrink=0.9, pad=0.01, fraction=cbar_fraction
     )
-    if cbar_fontsize is not None:
-        cbar.ax.tick_params(labelsize=cbar_fontsize)
-        cbar.set_label(cbar_label, fontsize=cbar_fontsize)
     ax.set_xticks([])
     ax.set_yticks([])
     ax.grid(False)
@@ -1002,12 +995,12 @@ def plot_spread(
 
     if ou_params is None:
         mu = float(spread.mean())
-        media = ax.axhline(mu, color="black", linewidth=1.5, label=f"Media muestral ({mu:.4f})")
+        media = ax.axhline(mu, color=pal.INK, linewidth=1.5, label=f"Media muestral ({mu:.4f})")
         subtitle = ""
     else:
         mu = ou_params.mu
         sigma_eq = ou_params.sigma_eq
-        media = ax.axhline(mu, color="black", linewidth=2, label=rf"Equilibrio ($\mu = {mu:.4f}$)")
+        media = ax.axhline(mu, color=pal.INK, linewidth=2, label=rf"Equilibrio ($\mu = {mu:.4f}$)")
         for width, color, alpha in (
             (sigma_eq, pal.GREEN, 0.20),
             (2 * sigma_eq, pal.YELLOW, 0.15),
@@ -1162,7 +1155,7 @@ def plot_pair_overview(
     if ou_params is not None:
         mu = ou_params.mu
         axes[1].axhline(
-            mu, color="black", linewidth=1, alpha = 0.5, label=r"Equilibrio ($\mu$)"
+            mu, color=pal.INK, linewidth=1, alpha = 0.5, label=r"Equilibrio ($\mu$)"
         )
         for width, color, alpha in (
             (ou_params.sigma_eq, pal.GREEN, 0.20),
@@ -1179,7 +1172,7 @@ def plot_pair_overview(
     else:
         axes[1].axhline(
             spread.mean(),
-            color="black",
+            color=pal.INK,
             linewidth=1,
             linestyle="--",
             label="Media muestral",
@@ -1266,7 +1259,7 @@ def plot_hedge_diagnostics(
     if in_sample_beta is not None:
         axes[0].axhline(
             in_sample_beta,
-            color="gray",
+            color=pal.GRID,
             linestyle="--",
             linewidth=1.2,
             label=rf"$\beta$ in-sample = {in_sample_beta:.4f}",
@@ -1369,7 +1362,7 @@ def plot_signal_diagnostics(
         markersize=7,
         label="Salida",
     )
-    axes[0].axhline(0, color="gray", linewidth=0.8, alpha=0.5)
+    axes[0].axhline(0, color=pal.GRID, linewidth=0.8, alpha=0.5)
     axes[0].set_ylabel("Spread")
     axes[0].set_title("Spread con entradas y salidas")
     axes[0].legend(loc="best")
@@ -1472,7 +1465,7 @@ def plot_return_diagnostics(
     axes[0].plot(
         results.index,
         results["gross_return"],
-        color="black",
+        color=pal.INK,
         linewidth=1.1,
         label="Retorno bruto",
     )
@@ -1491,7 +1484,7 @@ def plot_return_diagnostics(
         linewidth=1.3,
         label="Retorno neto",
     )
-    axes[0].axhline(0, color="gray", linewidth=0.8, alpha=0.5)
+    axes[0].axhline(0, color=pal.GRID, linewidth=0.8, alpha=0.5)
     axes[0].set_ylabel("Retorno diario")
     axes[0].set_title("Descomposición del retorno diario")
     axes[0].legend(loc="best", ncol=3)
@@ -1500,7 +1493,7 @@ def plot_return_diagnostics(
     axes[1].plot(
         results.index,
         results["gross_notional"],
-        color="black",
+        color=pal.INK,
         linewidth=1.2,
         label=r"Notional bruto ($1 + |\beta|$)",
     )
@@ -1617,12 +1610,12 @@ def plot_equity_diagnostics(
         axes[0].plot(
             results.index,
             results["bh_equity_SPY"],
-            color="black",
+            color=pal.INK,
             linewidth=1.2,
             linestyle="-.",
             label=r"Buy \& Hold SPY",
         )
-    axes[0].axhline(1.0, color="gray", linewidth=0.8, alpha=0.5)
+    axes[0].axhline(1.0, color=pal.GRID, linewidth=0.8, alpha=0.5)
     axes[0].set_ylabel("Capital")
     axes[0].set_title("Curva de capital")
     axes[0].legend(loc="best")
@@ -1653,7 +1646,7 @@ def plot_equity_diagnostics(
         linewidth=1.2,
         label=f"Sharpe rolling ({rolling_window}d)",
     )
-    axes[2].axhline(0, color="gray", linewidth=0.8, alpha=0.5)
+    axes[2].axhline(0, color=pal.GRID, linewidth=0.8, alpha=0.5)
     twin = axes[2].twinx()
     twin.plot(
         results.index,
@@ -1742,12 +1735,12 @@ def plot_equity(
         (bh_spy,) = ax.plot(
             results.index,
             results["bh_equity_SPY"],
-            color="black",
+            color=pal.INK,
             linewidth=1.2,
             linestyle="-.",
             label=r"Buy \& Hold SPY",
         )
-    ax.axhline(1.0, color="gray", linewidth=0.8, alpha=0.5)
+    ax.axhline(1.0, color=pal.GRID, linewidth=0.8, alpha=0.5)
     ax.set_ylabel("Capital")
     ax.set_title("Curva de capital")
     ax.legend(loc="best")
@@ -1816,7 +1809,7 @@ def plot_backtest_dashboard(
     if in_sample_beta is not None:
         axes[0].axhline(
             in_sample_beta,
-            color="gray",
+            color=pal.GRID,
             linestyle="--",
             linewidth=1.0,
             label=rf"$\beta$ in-sample = {in_sample_beta:.4f}",
@@ -1895,7 +1888,7 @@ def plot_backtest_dashboard(
         linewidth=1.1,
         label="Retorno neto",
     )
-    axes[3].axhline(0, color="gray", linewidth=0.8, alpha=0.5)
+    axes[3].axhline(0, color=pal.GRID, linewidth=0.8, alpha=0.5)
     axes[3].set_ylabel("Retorno diario")
     axes[3].set_title("4. Descomposición del retorno")
     axes[3].legend(loc="best", ncol=3)
@@ -1929,12 +1922,12 @@ def plot_backtest_dashboard(
         axes[4].plot(
             results.index,
             results["bh_equity_SPY"],
-            color="black",
+            color=pal.INK,
             linewidth=1.2,
             linestyle="-.",
             label=r"Buy \& Hold SPY",
         )
-    axes[4].axhline(1.0, color="gray", linewidth=0.8, alpha=0.5)
+    axes[4].axhline(1.0, color=pal.GRID, linewidth=0.8, alpha=0.5)
     axes[4].set_ylabel("Capital")
     axes[4].set_title("5. Equity y benchmarks")
     axes[4].legend(loc="best")
@@ -2016,7 +2009,7 @@ def plot_pair_window_summary(
         axes[0].plot(
             full_spread.index,
             full_spread,
-            color="gray",
+            color=pal.GRID,
             linewidth=0.8,
             alpha=0.7,
             label="Spread muestra completa",
@@ -2039,7 +2032,7 @@ def plot_pair_window_summary(
             color=color,
             alpha=alpha,
         )
-    axes[0].axhline(mu, color="black", linewidth=1.2, label=rf"$\mu = {mu:.4f}$")
+    axes[0].axhline(mu, color=pal.INK, linewidth=1.2, label=rf"$\mu = {mu:.4f}$")
     axes[0].axhline(mu + 2 * sigma, color=pal.YELLOW, linestyle="--", linewidth=0.9)
     axes[0].axhline(mu - 2 * sigma, color=pal.YELLOW, linestyle="--", linewidth=0.9)
     axes[0].set_ylabel("Spread")
@@ -2058,7 +2051,7 @@ def plot_pair_window_summary(
     if summary.full_hedge is not None:
         axes[1].axhline(
             summary.full_hedge.beta,
-            color="gray",
+            color=pal.GRID,
             linestyle="--",
             linewidth=1.2,
             label=rf"$\beta$ muestra completa = {summary.full_hedge.beta:.4f}",

@@ -27,7 +27,15 @@ from thesis.volatility_models import HARRVModel
 
 VolatilityModel = Literal["ewma", "har_rv"]
 PORTFOLIO_NAMES: tuple[str, str, str] = ("1/N", "1/σ", "1/σ²")
-COLORS: dict[str, str] = {"1/N": "gray", "1/σ": pal.BLUE, "1/σ²": pal.GREEN}
+#: Color de cada método como nombre de atributo de :mod:`thesis.palette`; se
+#: resuelve al dibujar (:func:`_color`), así reasignar la paleta lo cambia.
+COLOR_KEYS: dict[str, str] = {"1/N": "GRID", "1/σ": "BLUE", "1/σ²": "GREEN"}
+
+
+def _color(method: str) -> str | None:
+    """Color actual de la paleta para ``method`` (``None`` si no tiene uno fijo)."""
+    name = COLOR_KEYS.get(method)
+    return getattr(pal, name) if name else None
 
 
 def _tex(name: str) -> str:
@@ -455,7 +463,7 @@ def plot_equity_drawdown(
 
     ax = axes[0]
     for k in cum.columns:
-        ax.plot(cum.index, cum[k], label=_tex(k), color=COLORS.get(k, None), linewidth=1.5)
+        ax.plot(cum.index, cum[k], label=_tex(k), color=_color(k), linewidth=1.5)
     if benchmark is not None:
         bench_cum = (1.0 + benchmark).cumprod()
         ax.plot(bench_cum.index, bench_cum, label="Benchmark", color=pal.ROSE, alpha=0.5)
@@ -471,7 +479,7 @@ def plot_equity_drawdown(
             dd.index,
             dd,
             label=f"Drawdown {_tex(k)}",
-            color=COLORS.get(k, None),
+            color=_color(k),
             linewidth=1.0,
         )
     if benchmark is not None:
@@ -544,7 +552,7 @@ def plot_portfolio_composition(
 
     if events is None:
         events = [
-            ("2020-03-01", "COVID Crash", "black"),
+            ("2020-03-01", "COVID Crash", pal.INK),
             ("2022-01-01", "Inflación/Tasas", pal.ROSE),
         ]
     for date, label, color in events:
@@ -584,7 +592,7 @@ def plot_avg_weights(
     fig, ax = plt.subplots(figsize=_figsize(figsize, 0.5))
     avg.rename(columns=_tex).plot.bar(
         ax=ax,
-        color=[COLORS.get(c, None) for c in avg.columns],
+        color=[_color(c) for c in avg.columns],
         alpha=0.85,
         width=0.8,
     )
