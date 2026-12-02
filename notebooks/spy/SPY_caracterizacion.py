@@ -135,14 +135,19 @@ from thesis.timeseries import log_returns, simple_returns
 
 #: Figuras de este cuaderno: ``figures/SPY_caracterizacion/`` en la raíz del repositorio.
 FIG_DIR = _ROOT / "figures" / "SPY_caracterizacion"
-FIG_DIR.mkdir(parents=True, exist_ok=True)
 
 #: Estilo de la tesis (155 mm, 12 pt, usetex); re-ejecutar tras editarlo.
 STYLE = _ROOT / "styles" / "thesis.mplstyle"
-plt.style.use(STYLE)
-from thesis.plotting import instalar_year_axis
-instalar_year_axis()  # años en los ejes de fecha al guardar
-W = plt.rcParams["figure.figsize"][0]  # \textwidth en pulgadas
+
+# Efectos (carpeta, estilo global, parche de savefig) solo al ejecutar el
+# cuaderno: importarlo desde otro repo no debe alterar matplotlib.
+if __name__ == "__main__":
+    FIG_DIR.mkdir(parents=True, exist_ok=True)
+    plt.style.use(STYLE)
+    from thesis.plotting import instalar_year_axis
+
+    instalar_year_axis()  # años en los ejes de fecha al guardar
+    W = plt.rcParams["figure.figsize"][0]  # \textwidth en pulgadas
 
 CONFIG: dict[str, Any] = {
     # --- Datos ---
