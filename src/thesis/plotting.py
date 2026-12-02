@@ -61,6 +61,53 @@ _YEAR_BASES = (1, 2, 5, 10, 20)
 _INCHES_PER_YEAR_LABEL = 0.8  # "2024" a 12 pt ocupa ~0.4 in; el resto es aire
 
 
+
+def _ejes(ax: plt.Axes | None, figsize) -> tuple[plt.Figure, plt.Axes]:
+    """Figura y eje nuevos, o los de ``ax`` si se pasa uno."""
+    if ax is None:
+        return plt.subplots(figsize=figsize)
+    return ax.figure, ax
+
+
+def _ejes_multi(axes, n: int, *args, **kwargs) -> tuple[plt.Figure, np.ndarray]:
+    """Como :func:`plt.subplots`, salvo que se pasen ``n`` ejes ya creados."""
+    if axes is None:
+        return plt.subplots(*args, **kwargs)
+    axes = np.asarray(axes, dtype=object).ravel()
+    if axes.size != n:
+        raise ValueError(f"se esperaban {n} ejes, se recibieron {axes.size}")
+    return axes[0].figure, axes
+
+
+def _aplicar_gids(gids: dict[str, str] | None, **artistas) -> None:
+    """Asigna ``gid`` (id del grupo en el SVG) a los artistas pedidos en ``gids``.
+
+    Cada clave de ``gids`` nombra un artista (o una lista de artistas) de la
+    función; las claves desconocidas se ignoran.  Una lista de varios
+    artistas recibe ``<gid>-0``, ``<gid>-1``, … para que los ids no se
+    repitan.  La defensa usa estos ids para animar las figuras por pasos.
+    """
+    if not gids:
+        return
+    for clave, gid in gids.items():
+        artista = artistas.get(clave)
+        if artista is None:
+            continue
+        if isinstance(artista, (list, tuple)):
+            items = [a for a in artista if a is not None]
+            if len(items) == 1:
+                items[0].set_gid(gid)
+            else:
+                for i, a in enumerate(items):
+                    a.set_gid(f"{gid}-{i}")
+        else:
+            artista.set_gid(gid)
+
+
+def _gids_paneles(gids: dict[str, str] | None, axes) -> None:
+    """``gids`` con claves ``panel0``, ``panel1``, … sobre los ejes de la figura."""
+    _aplicar_gids(gids, **{f"panel{i}": a for i, a in enumerate(np.ravel(axes))})
+
 def year_axis(ax: plt.Axes, min_years: float = 2.5) -> bool:
     """Eje x de fechas con una marca por año (``%Y``), sin solaparse.
 
@@ -148,14 +195,21 @@ def plot_correlation_matrix(
     cmap: str = "thesis_div",
     figsize: tuple[float, float] | None = None,
     mark_cell: tuple[int, int] | None = None,
+    ax: plt.Axes | None = None,
+    gids: dict[str, str] | None = None,
 ) -> plt.Figure | None:
     """Heatmap de la matriz de correlación con ticks en fracciones de año.
 
     ``mark_cell=(tau_p, tau_f)`` encuadra la celda de la malla más cercana a
     esas ventanas (en días), p. ej. la celda fija con la que se informan los
     predictores en el texto.
+
+    Con ``ax`` dibuja sobre un eje existente (no crea figura y devuelve
+    ``ax.figure``).  ``gids`` asigna ids SVG a los artistas; claves:
+    ``matriz``, ``celda``.
     """
-    fig, ax = plt.subplots(figsize=figsize)
+    propio = ax is None
+    fig, ax = _ejes(ax, figsize)
     sns.heatmap(
         corr_matrix, cmap=cmap, center=0, cbar_kws={"label": cbar_label}, ax=ax
     )
@@ -181,11 +235,15 @@ def plot_correlation_matrix(
     if mark_cell is not None:
         ix = int(np.argmin(np.abs(np.asarray(lookbacks) - mark_cell[0])))
         iy = int(np.argmin(np.abs(np.asarray(lookaheads) - mark_cell[1])))
-        ax.add_patch(
+        celda = ax.add_patch(
             plt.Rectangle((ix, iy), 1, 1, fill=False, edgecolor="black", linewidth=1.5)
         )
+    else:
+        celda = None
     ax.invert_yaxis()
-    _center_square_heatmap(fig, ax)
+    if propio:
+        _center_square_heatmap(fig, ax)
+    _aplicar_gids(gids, matriz=ax.collections[0], celda=celda)
     return fig
 
 
@@ -228,6 +286,7 @@ def plot_scatter_grid(
     cmap: str = "thesis_time",
     date_format: str = "%Y",
     alpha: float = 0.6,
+    gids: dict[str, str] | None = None,
 ) -> plt.Figure | None:
     """Grilla de scatter feature × target para todas las combinaciones de ventanas.
 
@@ -244,6 +303,9 @@ def plot_scatter_grid(
     ``scatter_kwargs`` puede ajustar el resto de propiedades del scatter
     (``s``, ``alpha``, ...); ``c``, ``cmap``, ``vmin`` y ``vmax`` los
     gestiona siempre la función.
+
+    ``gids`` asigna ids SVG a los paneles; claves ``panel0``, ``panel1``, …
+    (orden de filas).
     """
     base_kwargs = {"s": 2, "alpha": 0.6, "rasterized": True}
     extra_kwargs = {
@@ -321,6 +383,7 @@ def plot_scatter_grid(
         cbar.ax.yaxis.set_major_formatter(mdates.DateFormatter(date_format))
         cbar.set_label("Fecha")
 
+    _gids_paneles(gids, axes)
     return fig
 
 
@@ -490,9 +553,17 @@ def plot_cross_sectional_curves(
     figsize: Tuple[float, float] | None = None,
     tau_to_yf: Optional[Callable[[Sequence[int]], np.ndarray]] = None,
     trading_days: int = TRADING_DAYS,
+    ax: plt.Axes | None = None,
+    gids: dict[str, str] | None = None,
 ) -> plt.Figure | None:
-    """Curvas de correlación por activo con promedio cross-sectional."""
-    fig, ax = plt.subplots(figsize=figsize)
+    """Curvas de correlación por activo con promedio cross-sectional.
+
+    Con ``ax`` dibuja sobre un eje existente (no crea figura y devuelve
+    ``ax.figure``).  ``gids`` asigna ids SVG a los artistas; claves:
+    ``activos`` (una curva por activo), ``promedio``, ``cero``.
+    """
+    fig, ax = _ejes(ax, figsize)
+    n0 = len(ax.lines)
 
     if tau_to_yf is None:
         tau = 2 * corr_matrix.index.to_numpy() / trading_days
@@ -527,7 +598,8 @@ def plot_cross_sectional_curves(
                     kwargs["color"] = color
                 ax.plot(tau, corr_matrix[asset], **kwargs)
 
-    ax.plot(
+    activos = ax.lines[n0:]
+    (promedio,) = ax.plot(
         tau,
         avg_corr,
         color="black",
@@ -537,11 +609,12 @@ def plot_cross_sectional_curves(
         markersize=6,
         label=avg_label,
     )
-    ax.axhline(0, color="gray", linewidth=0.8, linestyle="--")
+    cero = ax.axhline(0, color="gray", linewidth=0.8, linestyle="--")
 
     ax.set_xlabel(xlabel)
     ax.set_ylabel(ylabel)
     ax.legend(loc="best")
+    _aplicar_gids(gids, activos=list(activos), promedio=promedio, cero=cero)
     return fig
 
 
@@ -558,6 +631,8 @@ def plot_sector_average_heatmap(
     cbar_label: str = "Valor medio",
     xlabel: str = "Sector GICS",
     ylabel: str = "Sector GICS",
+    ax: plt.Axes | None = None,
+    gids: dict[str, str] | None = None,
 ) -> Optional[plt.Figure]:
     """Heatmap de una matriz sector x sector con escala medida.
 
@@ -566,6 +641,10 @@ def plot_sector_average_heatmap(
     realmente presentes en la matriz.  Así una correlación de Pearson y una
     información mutua se dibujan con la misma paleta y el mismo criterio de
     intensidad, sin transformar los datos ni sus unidades.
+
+    Con ``ax`` dibuja sobre un eje existente (no crea figura y devuelve
+    ``ax.figure``).  ``gids`` asigna ids SVG a los artistas; claves:
+    ``matriz``.
     """
     valores = matrix.to_numpy(dtype=float)
     finitos = valores[np.isfinite(valores)]
@@ -573,7 +652,7 @@ def plot_sector_average_heatmap(
         print("La matriz no contiene valores finitos.")
         return None
 
-    fig, ax = plt.subplots(figsize=_figsize(figsize, 0.8))
+    fig, ax = _ejes(ax, _figsize(figsize, 0.8))
     im = ax.imshow(
         matrix,
         cmap=cmap,
@@ -588,6 +667,7 @@ def plot_sector_average_heatmap(
     ax.set_xlabel(xlabel)
     ax.set_ylabel(ylabel)
     fig.colorbar(im, ax=ax, label=cbar_label)
+    _aplicar_gids(gids, matriz=im)
     return fig
 
 
@@ -596,22 +676,29 @@ def plot_cluster_sector_heatmap(
     figsize: Tuple[float, float] | None = None,
     cmap: str = "thesis_seq",
     title: str = "Sectores vs clusters",
+    ax: plt.Axes | None = None,
+    gids: dict[str, str] | None = None,
 ) -> plt.Figure | None:
     """Heatmap de conteos sector × cluster.
 
     Se espera una tabla de contingencia que aún incluya las filas
     ``cluster_size`` y ``cluster_purity``; la función las descarta
     automáticamente.
+
+    Con ``ax`` dibuja sobre un eje existente (no crea figura y devuelve
+    ``ax.figure``).  ``gids`` asigna ids SVG a los artistas; claves:
+    ``matriz``.
     """
     data = contingency.drop(
         index=["cluster_size", "cluster_purity"], errors="ignore"
     ).astype(int)
-    fig, ax = plt.subplots(figsize=_figsize(figsize, 0.7))
+    fig, ax = _ejes(ax, _figsize(figsize, 0.7))
     sns.heatmap(data, annot=True, fmt="d", cmap=cmap, cbar=True, ax=ax)
     ax.grid(False)  # la rejilla del estilo se dibujaría sobre las celdas
     ax.set_title(title)
     ax.set_xlabel("Cluster")
     ax.set_ylabel("Sector GICS")
+    _aplicar_gids(gids, matriz=ax.collections[0])
     return fig
 
 
@@ -620,12 +707,19 @@ def plot_cluster_sector_composition(
     figsize: Tuple[float, float] | None = None,
     palette: str | None = None,
     title: str = "Composición sectorial por cluster",
+    ax: plt.Axes | None = None,
+    gids: dict[str, str] | None = None,
 ) -> plt.Figure | None:
-    """Barras apiladas al 100 % con la composición sectorial de cada cluster."""
+    """Barras apiladas al 100 % con la composición sectorial de cada cluster.
+
+    Con ``ax`` dibuja sobre un eje existente (no crea figura y devuelve
+    ``ax.figure``).  ``gids`` asigna ids SVG a los artistas; claves:
+    ``barras`` (un id por sector).
+    """
     data = contingency.drop(index=["cluster_size", "cluster_purity"], errors="ignore")
     shares = data.div(data.sum(axis=0), axis=1).T
 
-    fig, ax = plt.subplots(figsize=figsize)
+    fig, ax = _ejes(ax, figsize)
     shares.plot(
         kind="barh",
         stacked=True,
@@ -643,15 +737,22 @@ def plot_cluster_sector_composition(
         loc="upper left",
         title="Sector",
     )
+    _aplicar_gids(gids, barras=[p for c in ax.containers for p in c])
     return fig
 
 
 def plot_cluster_sector_summary(
     per_cluster: pd.DataFrame,
     figsize: Tuple[float, float] | None = None,
+    axes: Sequence[plt.Axes] | None = None,
+    gids: dict[str, str] | None = None,
 ) -> plt.Figure | None:
-    """Gráficas de pureza, entropía normalizada y HHI por cluster."""
-    fig, axes = plt.subplots(1, 3, figsize=_figsize(figsize, 0.4))
+    """Gráficas de pureza, entropía normalizada y HHI por cluster.
+
+    Con ``axes`` (secuencia de 3 ejes) dibuja sobre ejes existentes.
+    ``gids`` asigna ids SVG a los paneles; claves ``panel0``, ``panel1``, …
+    """
+    fig, axes = _ejes_multi(axes, 3, 1, 3, figsize=_figsize(figsize, 0.4))
 
     per_cluster.plot(
         y="purity",
@@ -690,6 +791,7 @@ def plot_cluster_sector_summary(
         ax.tick_params(axis="x", rotation=0)
         ax.grid(axis="y", alpha=0.3)
 
+    _gids_paneles(gids, axes)
     return fig
 
 
@@ -708,6 +810,8 @@ def plot_sector_reordered_matrix(
     order: list[str] | None = None,
     cbar_fontsize: float | None = None,
     cbar_fraction: float = 0.15,
+    ax: plt.Axes | None = None,
+    gids: dict[str, str] | None = None,
 ) -> plt.Figure | None:
     """Muestra únicamente la matriz reordenada y su barra de color.
 
@@ -760,6 +864,10 @@ def plot_sector_reordered_matrix(
     -------
     Optional[plt.Figure]
         La figura, para poder guardarla; ``None`` si no hay activos comunes.
+
+    Con ``ax`` dibuja sobre un eje existente (no crea figura y devuelve
+    ``ax.figure``).  ``gids`` asigna ids SVG a los artistas; claves:
+    ``matriz``.
     """
     common = matrix.index.intersection(matrix.columns)
     if order is None:
@@ -821,7 +929,7 @@ def plot_sector_reordered_matrix(
         return None
     vmin, vmax = float(finitos.min()), float(finitos.max())
 
-    fig, ax = plt.subplots(figsize=_figsize(figsize, 0.9))
+    fig, ax = _ejes(ax, _figsize(figsize, 0.9))
     im = ax.imshow(
         ordered_matrix,
         cmap=cmap,
@@ -838,6 +946,7 @@ def plot_sector_reordered_matrix(
     ax.set_xticks([])
     ax.set_yticks([])
     ax.grid(False)
+    _aplicar_gids(gids, matriz=im)
     return fig
 
 
@@ -851,6 +960,8 @@ def plot_spread(
     ou_params=None,
     figsize: tuple[float, float] | None = None,
     title: str = "Spread del par",
+    ax: plt.Axes | None = None,
+    gids: dict[str, str] | None = None,
 ) -> plt.Figure | None:
     """Spread con la media de equilibrio y bandas ``±k·sigma_eq`` del OU.
 
@@ -869,14 +980,19 @@ def plot_spread(
         Tamaño de la figura; por defecto ancho ``figure.figsize`` del estilo.
     title : str
         Título de la gráfica.
+
+    Con ``ax`` dibuja sobre un eje existente (no crea figura y devuelve
+    ``ax.figure``).  ``gids`` asigna ids SVG a los artistas; claves:
+    ``spread``, ``media``, ``bandas`` (relleno y bordes de ±1/2/3σ).
     """
     if spread.empty:
         print("El spread está vacío: no hay nada que graficar.")
         return
 
-    fig, ax = plt.subplots(figsize=figsize)
+    fig, ax = _ejes(ax, figsize)
+    bandas = []
 
-    ax.plot(
+    (serie,) = ax.plot(
         spread.index,
         spread.values,
         color=pal.BLUE,
@@ -886,22 +1002,28 @@ def plot_spread(
 
     if ou_params is None:
         mu = float(spread.mean())
-        ax.axhline(mu, color="black", linewidth=1.5, label=f"Media muestral ({mu:.4f})")
+        media = ax.axhline(mu, color="black", linewidth=1.5, label=f"Media muestral ({mu:.4f})")
         subtitle = ""
     else:
         mu = ou_params.mu
         sigma_eq = ou_params.sigma_eq
-        ax.axhline(mu, color="black", linewidth=2, label=rf"Equilibrio ($\mu = {mu:.4f}$)")
+        media = ax.axhline(mu, color="black", linewidth=2, label=rf"Equilibrio ($\mu = {mu:.4f}$)")
         for width, color, alpha in (
             (sigma_eq, pal.GREEN, 0.20),
             (2 * sigma_eq, pal.YELLOW, 0.15),
             (3 * sigma_eq, pal.ROSE, 0.10),
         ):
-            ax.fill_between(
-                spread.index, mu - width, mu + width, color=color, alpha=alpha
+            bandas.append(
+                ax.fill_between(
+                    spread.index, mu - width, mu + width, color=color, alpha=alpha
+                )
             )
-            ax.axhline(mu + width, color=color, linestyle="--", linewidth=1, alpha=0.7)
-            ax.axhline(mu - width, color=color, linestyle="--", linewidth=1, alpha=0.7)
+            bandas.append(
+                ax.axhline(mu + width, color=color, linestyle="--", linewidth=1, alpha=0.7)
+            )
+            bandas.append(
+                ax.axhline(mu - width, color=color, linestyle="--", linewidth=1, alpha=0.7)
+            )
         subtitle = (
             r"bandas $\pm 1/2/3\,\sigma_{\mathrm{eq}}$ = "
             f"{sigma_eq:.4f} | vida media "
@@ -913,6 +1035,7 @@ def plot_spread(
     ax.set_title(f"{title}\n{subtitle}" if subtitle else title)
     ax.legend(loc="best")
     ax.grid(True, alpha=0.3)
+    _aplicar_gids(gids, spread=serie, media=media, bandas=bandas)
     return fig
 
 
@@ -923,6 +1046,8 @@ def plot_pair_prices(
     figsize: tuple[float, float] | None = None,
     title: str = "Precios del par",
     log_scale: bool = False,
+    ax: plt.Axes | None = None,
+    gids: dict[str, str] | None = None,
 ) -> plt.Figure | None:
     """Precios ajustados de los dos activos del par en un único eje.
 
@@ -938,14 +1063,18 @@ def plot_pair_prices(
         Título de la gráfica.
     log_scale : bool
         Si ``True`` usa escala logarítmica en el eje Y.
+
+    Con ``ax`` dibuja sobre un eje existente (no crea figura y devuelve
+    ``ax.figure``).  ``gids`` asigna ids SVG a los artistas; claves:
+    ``precio_a``, ``precio_b``.
     """
     if prices.empty:
         print("No hay precios para graficar. Verifica los tickers o el rango.")
         return
 
-    fig, ax = plt.subplots(figsize=figsize)
-    ax.plot(prices.index, prices[ticker_a], linewidth=1.6, label=ticker_a)
-    ax.plot(prices.index, prices[ticker_b], linewidth=1.6, label=ticker_b)
+    fig, ax = _ejes(ax, figsize)
+    (linea_a,) = ax.plot(prices.index, prices[ticker_a], linewidth=1.6, label=ticker_a)
+    (linea_b,) = ax.plot(prices.index, prices[ticker_b], linewidth=1.6, label=ticker_b)
 
     if log_scale:
         ax.set_yscale("log")
@@ -957,6 +1086,7 @@ def plot_pair_prices(
     ax.set_title(title)
     ax.legend(loc="best")
     ax.grid(True, alpha=0.3)
+    _aplicar_gids(gids, precio_a=linea_a, precio_b=linea_b)
     return fig
 
 
@@ -968,6 +1098,8 @@ def plot_pair_overview(
     ou_params=None,
     figsize: tuple[float, float] | None = None,
     log_scale: bool = True,
+    axes: Sequence[plt.Axes] | None = None,
+    gids: dict[str, str] | None = None,
 ) -> plt.Figure | None:
     """Vista conjunta del par: precios arriba, spread abajo.
 
@@ -991,12 +1123,17 @@ def plot_pair_overview(
     log_scale : bool
         Si ``True`` (por defecto) usa escala logarítmica en el subplot
         de precios.
+
+    Con ``axes`` (secuencia de 2 ejes) dibuja sobre ejes existentes.
+    ``gids`` asigna ids SVG a los paneles; claves ``panel0``, ``panel1``, …
     """
     if prices.empty or spread.empty:
         print("Faltan datos (precios o spread) para la vista conjunta.")
         return
 
-    fig, axes = plt.subplots(
+    fig, axes = _ejes_multi(
+        axes,
+        2,
         2,
         1,
         figsize=_figsize(figsize, 0.67),
@@ -1054,6 +1191,7 @@ def plot_pair_overview(
     )
     axes[1].grid(True, alpha=0.3)
 
+    _gids_paneles(gids, axes)
     return fig
 
 
@@ -1075,6 +1213,8 @@ def plot_hedge_diagnostics(
     in_sample_beta: float | None = None,
     beta_change_threshold: float = 0.01,
     figsize: tuple[float, float] | None = None,
+    axes: Sequence[plt.Axes] | None = None,
+    gids: dict[str, str] | None = None,
 ) -> plt.Figure | None:
     """Diagnóstico gráfico del hedge ratio walk-forward.
 
@@ -1098,12 +1238,15 @@ def plot_hedge_diagnostics(
         Umbral a partir del cual se considera significativo el cambio.
     figsize : tuple
         Tamaño de la figura; por defecto ancho ``figure.figsize`` del estilo.
+
+    Con ``axes`` (secuencia de 3 ejes) dibuja sobre ejes existentes.
+    ``gids`` asigna ids SVG a los paneles; claves ``panel0``, ``panel1``, …
     """
     if results.empty:
         print("No hay resultados que graficar.")
         return
 
-    fig, axes = plt.subplots(3, 1, figsize=_figsize(figsize, 0.9), sharex=True)
+    fig, axes = _ejes_multi(axes, 3, 3, 1, figsize=_figsize(figsize, 0.9), sharex=True)
 
     axes[0].plot(
         results.index,
@@ -1165,6 +1308,7 @@ def plot_hedge_diagnostics(
     axes[2].legend(loc="best")
     axes[2].grid(True, alpha=0.3)
 
+    _gids_paneles(gids, axes)
     return fig
 
 
@@ -1173,6 +1317,8 @@ def plot_signal_diagnostics(
     entry_z: float = 2.0,
     exit_z: float = 0.0,
     figsize: tuple[float, float] | None = None,
+    axes: Sequence[plt.Axes] | None = None,
+    gids: dict[str, str] | None = None,
 ) -> plt.Figure | None:
     """Diagnóstico gráfico de las señales y de la ejecución.
 
@@ -1191,13 +1337,16 @@ def plot_signal_diagnostics(
         Umbrales usados en el backtest.
     figsize : tuple
         Tamaño de la figura; por defecto ancho ``figure.figsize`` del estilo.
+
+    Con ``axes`` (secuencia de 3 ejes) dibuja sobre ejes existentes.
+    ``gids`` asigna ids SVG a los paneles; claves ``panel0``, ``panel1``, …
     """
     if results.empty:
         print("No hay resultados que graficar.")
         return
 
     entries, exits = _entry_exit_masks(results)
-    fig, axes = plt.subplots(3, 1, figsize=_figsize(figsize, 0.9), sharex=True)
+    fig, axes = _ejes_multi(axes, 3, 3, 1, figsize=_figsize(figsize, 0.9), sharex=True)
 
     axes[0].plot(
         results.index, results["spread"], color=pal.BLUE, linewidth=1.2, label="Spread"
@@ -1268,12 +1417,15 @@ def plot_signal_diagnostics(
     axes[2].legend(loc="best")
     axes[2].grid(True, alpha=0.3)
 
+    _gids_paneles(gids, axes)
     return fig
 
 
 def plot_return_diagnostics(
     results: pd.DataFrame,
     figsize: tuple[float, float] | None = None,
+    axes: Sequence[plt.Axes] | None = None,
+    gids: dict[str, str] | None = None,
 ) -> plt.Figure | None:
     """Diagnóstico gráfico del retorno, el notional y los costes.
 
@@ -1291,12 +1443,15 @@ def plot_return_diagnostics(
         Salida del backtest.
     figsize : tuple
         Tamaño de la figura; por defecto ancho ``figure.figsize`` del estilo.
+
+    Con ``axes`` (secuencia de 3 ejes) dibuja sobre ejes existentes.
+    ``gids`` asigna ids SVG a los paneles; claves ``panel0``, ``panel1``, …
     """
     if results.empty:
         print("No hay resultados que graficar.")
         return
 
-    fig, axes = plt.subplots(3, 1, figsize=_figsize(figsize, 0.9), sharex=True)
+    fig, axes = _ejes_multi(axes, 3, 3, 1, figsize=_figsize(figsize, 0.9), sharex=True)
 
     axes[0].plot(
         results.index,
@@ -1391,6 +1546,7 @@ def plot_return_diagnostics(
     axes[2].legend(loc="best")
     axes[2].grid(True, alpha=0.3)
 
+    _gids_paneles(gids, axes)
     return fig
 
 
@@ -1398,6 +1554,8 @@ def plot_equity_diagnostics(
     results: pd.DataFrame,
     figsize: tuple[float, float] | None = None,
     rolling_window: int = 252,
+    axes: Sequence[plt.Axes] | None = None,
+    gids: dict[str, str] | None = None,
 ) -> plt.Figure | None:
     """Diagnóstico gráfico del equity, drawdown y estabilidad temporal.
 
@@ -1415,12 +1573,15 @@ def plot_equity_diagnostics(
         Tamaño de la figura; por defecto ancho ``figure.figsize`` del estilo.
     rolling_window : int
         Ventana de las métricas rolling, en sesiones.
+
+    Con ``axes`` (secuencia de 3 ejes) dibuja sobre ejes existentes.
+    ``gids`` asigna ids SVG a los paneles; claves ``panel0``, ``panel1``, …
     """
     if results.empty:
         print("No hay resultados que graficar.")
         return
 
-    fig, axes = plt.subplots(3, 1, figsize=_figsize(figsize, 0.9), sharex=True)
+    fig, axes = _ejes_multi(axes, 3, 3, 1, figsize=_figsize(figsize, 0.9), sharex=True)
 
     equity = results["equity"]
     gross_equity = np.exp(results["gross_return"].cumsum())
@@ -1508,6 +1669,7 @@ def plot_equity_diagnostics(
     axes[2].set_title("Estabilidad temporal de la estrategia")
     axes[2].legend(loc="best")
     axes[2].grid(True, alpha=0.3)
+    _gids_paneles(gids, axes)
     return fig
 
 
@@ -1515,6 +1677,8 @@ def plot_equity(
     results: pd.DataFrame,
     figsize: tuple[float, float] | None = None,
     rolling_window: int = 252,
+    ax: plt.Axes | None = None,
+    gids: dict[str, str] | None = None,
 ) -> plt.Figure | None:
     """Diagnóstico gráfico del equity, drawdown y estabilidad temporal.
 
@@ -1532,19 +1696,24 @@ def plot_equity(
         Tamaño de la figura; por defecto ancho ``figure.figsize`` del estilo.
     rolling_window : int
         Ventana de las métricas rolling, en sesiones.
+
+    Con ``ax`` dibuja sobre un eje existente (no crea figura y devuelve
+    ``ax.figure``).  ``gids`` asigna ids SVG a los artistas; claves:
+    ``neto``, ``bruto``, ``bh_a``, ``bh_b``, ``bh_spy``.
     """
     if results.empty:
         print("No hay resultados que graficar.")
         return
 
-    fig, ax = plt.subplots(figsize=figsize)
+    fig, ax = _ejes(ax, figsize)
+    bh_a = bh_b = bh_spy = None
 
     equity = results["equity"]
     gross_equity = np.exp(results["gross_return"].cumsum())
-    ax.plot(
+    (neto,) = ax.plot(
         equity.index, equity, color=pal.GREEN, linewidth=1.8, label="Estrategia (neto)"
     )
-    ax.plot(
+    (bruto,) = ax.plot(
         gross_equity.index,
         gross_equity,
         color=pal.GREEN,
@@ -1553,7 +1722,7 @@ def plot_equity(
         label="Estrategia (sin costes)",
     )
     if "bh_equity_A" in results.columns:
-        ax.plot(
+        (bh_a,) = ax.plot(
             results.index,
             results["bh_equity_A"],
             color=pal.CYAN,
@@ -1561,7 +1730,7 @@ def plot_equity(
             linestyle=":",
             label=r"Buy \& Hold A",
         )
-        ax.plot(
+        (bh_b,) = ax.plot(
             results.index,
             results["bh_equity_B"],
             color=pal.BLUE,
@@ -1570,7 +1739,7 @@ def plot_equity(
             label=r"Buy \& Hold B",
         )
     if "bh_equity_SPY" in results.columns:
-        ax.plot(
+        (bh_spy,) = ax.plot(
             results.index,
             results["bh_equity_SPY"],
             color="black",
@@ -1584,6 +1753,7 @@ def plot_equity(
     ax.legend(loc="best")
     ax.grid(True, alpha=0.3)
     ax.set_yscale("log")
+    _aplicar_gids(gids, neto=neto, bruto=bruto, bh_a=bh_a, bh_b=bh_b, bh_spy=bh_spy)
     return fig
 
 
@@ -1593,6 +1763,8 @@ def plot_backtest_dashboard(
     exit_z: float = 0.0,
     in_sample_beta: float | None = None,
     figsize: tuple[float, float] | None = None,
+    axes: Sequence[plt.Axes] | None = None,
+    gids: dict[str, str] | None = None,
 ) -> plt.Figure | None:
     """Dashboard de seis paneles para auditar un backtest de pair trading.
 
@@ -1615,13 +1787,16 @@ def plot_backtest_dashboard(
         Beta in-sample usado como referencia visual.
     figsize : tuple
         Tamaño de la figura; por defecto ancho ``figure.figsize`` del estilo.
+
+    Con ``axes`` (secuencia de 6 ejes) dibuja sobre ejes existentes.
+    ``gids`` asigna ids SVG a los paneles; claves ``panel0``, ``panel1``, …
     """
     if results.empty:
         print("No hay resultados que graficar.")
         return
 
     entries, exits = _entry_exit_masks(results)
-    fig, axes = plt.subplots(6, 1, figsize=_figsize(figsize, 1.35), sharex=True)
+    fig, axes = _ejes_multi(axes, 6, 6, 1, figsize=_figsize(figsize, 1.35), sharex=True)
 
     axes[0].plot(
         results.index,
@@ -1789,6 +1964,7 @@ def plot_backtest_dashboard(
     axes[5].legend(loc="best")
     axes[5].grid(True, alpha=0.3)
 
+    _gids_paneles(gids, axes)
     return fig
 
 
@@ -1797,6 +1973,8 @@ def plot_pair_window_summary(
     full_spread: pd.Series | None = None,
     beta_history: pd.Series | None = None,
     figsize: tuple[float, float] | None = None,
+    axes: Sequence[plt.Axes] | None = None,
+    gids: dict[str, str] | None = None,
 ) -> plt.Figure | None:
     """Compara el estado completo del par con su ventana más reciente.
 
@@ -1822,6 +2000,9 @@ def plot_pair_window_summary(
         Serie con el hedge ratio walk-forward para contrastar.
     figsize : tuple
         Tamaño de la figura; por defecto ancho ``figure.figsize`` del estilo.
+
+    Con ``axes`` (secuencia de 3 ejes) dibuja sobre ejes existentes.
+    ``gids`` asigna ids SVG a los paneles; claves ``panel0``, ``panel1``, …
     """
     if summary is None or summary.spread.empty:
         print("No hay datos de la ventana reciente para graficar.")
@@ -1829,7 +2010,7 @@ def plot_pair_window_summary(
 
     spread = summary.spread
 
-    fig, axes = plt.subplots(3, 1, figsize=_figsize(figsize, 0.9), sharex=False)
+    fig, axes = _ejes_multi(axes, 3, 3, 1, figsize=_figsize(figsize, 0.9), sharex=False)
 
     if full_spread is not None and not full_spread.empty:
         axes[0].plot(
@@ -1915,4 +2096,5 @@ def plot_pair_window_summary(
             etiqueta.append(f"reciente: {summary.ou.half_life:.1f} sesiones")
         axes[2].set_xlabel(f"Fecha   (vida media OU — {'; '.join(etiqueta)})")
 
+    _gids_paneles(gids, axes)
     return fig
