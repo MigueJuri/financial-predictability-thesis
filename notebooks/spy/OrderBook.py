@@ -201,7 +201,7 @@ if __name__ == "__main__":
     relative_ax.axvline(
         0, color="black", linestyle="--", linewidth=1.2, label="Precio Medio"
     )
-    relative_ax.set_xlabel(r"Distancia al Precio Medio $\Delta P$ (USD)")
+    relative_ax.set_xlabel(r"Distancia al Precio Medio $\Delta S$ (USD)")
     relative_ax.set_ylabel("Volumen pasivo promedio (Acciones)")
     if CONFIG["relative_xlim"] is not None:
         relative_ax.set_xlim(*CONFIG["relative_xlim"])

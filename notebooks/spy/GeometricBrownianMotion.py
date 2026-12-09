@@ -305,7 +305,7 @@ median_handle = (
     Line2D([], [], color="white", ls="--", lw=1),
 )
 handles.insert(0, median_handle)
-labels.insert(0, "Mediana GBM (post-calibración)")
+labels.insert(0, "Mediana MBG (post-calibración)")
 ax.legend(handles, labels, loc="upper left", handler_map={tuple: HandlerTuple(ndivide=1, pad=0)})
 
 if CONFIG["save_figures"]:

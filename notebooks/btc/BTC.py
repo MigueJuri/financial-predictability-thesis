@@ -586,7 +586,7 @@ if __name__ == "__main__":
     ax4.plot(
         cycle_df.index,
         cycle_df["resid_log"],
-        label="Precio dettrendizado (log10)",
+        label="Precio sin tendencia (log10)",
         color="black",
         alpha=0.3,
         linewidth=0.8,
