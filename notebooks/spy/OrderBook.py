@@ -346,7 +346,7 @@ if __name__ == "__main__":
             linestyle="--",
             linewidth=1.2,
             alpha=0.8,
-            label=rf"$P_{{mid}}$ = {mid_price:.2f}",
+            label=rf"$S_{{\mathrm{{mid}}}}$ = {mid_price:.2f}",
         )
         half_width = CONFIG["snapshot_half_width"]
         if half_width is not None:
