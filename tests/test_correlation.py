@@ -195,3 +195,33 @@ def test_fixed_cell_correlation_blocks_widen_interval() -> None:
         r, r, 100, 100, block_length=1, n_bootstrap=300, seed=0
     )
     assert (wide["ci_high"] - wide["ci_low"]) > 2 * (iid["ci_high"] - iid["ci_low"])
+
+
+def test_spearman_and_no_overlap_match_reference() -> None:
+    """Spearman y ``overlap=False`` (paso ``h``) coinciden con la referencia."""
+    log_ret = _white_noise(900, seed=8)
+    h = 20
+    rolling = pd.Series(log_ret.to_numpy()).rolling(h).sum()
+    momentum = rolling.shift(1).to_numpy()
+    forward = rolling.shift(-h).to_numpy()
+    valid = np.where(~(np.isnan(momentum) | np.isnan(forward)))[0]
+
+    from scipy.stats import spearmanr
+
+    m, f = momentum[valid], forward[valid]
+    point, _, _, _ = bootstrap_momentum_forward_correlation(
+        log_ret, [h], n_bootstrap=1, seed=SEED, correlation="spearman",
+    )
+    assert point[0] == pytest.approx(spearmanr(m, f).statistic, abs=1e-10)
+
+    sub = valid[::h]
+    point, _, _, _ = bootstrap_momentum_forward_correlation(
+        log_ret, [h], n_bootstrap=1, seed=SEED, overlap=False,
+    )
+    expected = np.corrcoef(momentum[sub], forward[sub])[0, 1]
+    assert point[0] == pytest.approx(expected, abs=1e-10)
+
+    with pytest.raises(ValueError):
+        bootstrap_momentum_forward_correlation(
+            log_ret, [h], n_bootstrap=1, correlation="kendall",
+        )

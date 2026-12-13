@@ -160,8 +160,8 @@ if __name__ == "__main__":
     mom_corr_matrix, lookbacks, lookaheads = compute_correlation_matrix(
         log_ret, log_ret,
         max_lookback=2 * TRADING_DAYS, max_lookahead=2 * TRADING_DAYS,
-        steps=300, overlap=True ,
-        feature_op="sum", target_op="sum", correlation="pearson",
+        steps=500, overlap=False ,
+        feature_op="sum", target_op="sum", correlation="spearman",
     )
     fig = plot_correlation_matrix(
         mom_corr_matrix, lookbacks, lookaheads,
@@ -198,9 +198,14 @@ if __name__ == "__main__":
 if __name__ == "__main__":
     half_windows = np.arange(5, 4*TRADING_DAYS + 1, 5)
     tau_years = 2 * half_windows / TRADING_DAYS
+    #: "pearson" o "spearman"; overlap=False submuestrea con paso h.
+    TAU_CORRELATION = "pearson"
+    TAU_OVERLAP = True
+    _corr_name = {"pearson": "Pearson", "spearman": "Spearman"}[TAU_CORRELATION]
 
     point, median, ci_low, ci_high = bootstrap_momentum_forward_correlation(
-        log_ret, half_windows, n_bootstrap=5000, seed=SEED, alpha=0.50, 
+        log_ret, half_windows, n_bootstrap=100, seed=SEED, alpha=0.50,
+        correlation=TAU_CORRELATION, overlap=TAU_OVERLAP,
     )
 
     fig, ax = plt.subplots(figsize=(W, 0.5 * W))
@@ -212,7 +217,7 @@ if __name__ == "__main__":
     )
     ax.axhline(0, color="gray", lw=0.8, ls="--")
     ax.set_xlabel(r"$\tau$ (años)")
-    ax.set_ylabel("Correlación de Pearson")
+    ax.set_ylabel(f"Correlación de {_corr_name}")
     # ax.set_title(
     #     "Momentum–retorno futuro: correlación en $\\tau$ con banda nula i.i.d."
     # )
@@ -238,6 +243,8 @@ if __name__ == "__main__":
         "ret_k": ret_k,
         "n_bootstrap": 5000,
         "bootstrap_alpha": 0.50,
+        "tau_correlation": TAU_CORRELATION,
+        "tau_overlap": TAU_OVERLAP,
         "seed": SEED,
     }
 

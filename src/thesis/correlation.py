@@ -372,8 +372,24 @@ def _cumsum_with_zero(values: np.ndarray) -> np.ndarray:
     return cumsum
 
 
-def _symmetric_window_correlation(cumsum: np.ndarray, h: int) -> float:
-    """Correlación de Pearson entre momentum pasado y retorno futuro.
+def _pearson_1d(x: np.ndarray, y: np.ndarray) -> float:
+    """Pearson de dos vectores; ``NaN`` si alguno tiene varianza nula."""
+    x_c = x - x.mean()
+    y_c = y - y.mean()
+    s_xx = float(np.dot(x_c, x_c))
+    s_yy = float(np.dot(y_c, y_c))
+    if s_xx <= 0.0 or s_yy <= 0.0:
+        return float("nan")
+    return float(np.dot(x_c, y_c)) / np.sqrt(s_xx * s_yy)
+
+
+def _symmetric_window_correlation(
+    cumsum: np.ndarray,
+    h: int,
+    correlation: str = "pearson",
+    overlap: bool = True,
+) -> float:
+    """Correlación entre momentum pasado y retorno futuro.
 
     Para la media ventana ``h`` (la ventana simétrica es ``τ = 2h``):
 
@@ -383,28 +399,32 @@ def _symmetric_window_correlation(cumsum: np.ndarray, h: int) -> float:
       ``r.rolling(h).sum().shift(-h)``.
 
     Ambas ventanas son disjuntas y excluyen el día ``t`` ⇒ no hay
-    look-ahead.  Las posiciones válidas son ``t ∈ [h, n-h-1]``; si quedan
-    menos de tres observaciones o alguna de las dos series tiene varianza
-    nula, la correlación es ``NaN``.
+    look-ahead.  Las posiciones válidas son ``t ∈ [h, n-h-1]``.  Con
+    ``overlap=False`` se toma una de cada ``h`` posiciones (mismo criterio
+    que :func:`compute_correlation_matrix`, paso ``min(τ_p, τ_f)``), de modo
+    que las ventanas de momentum (y las de retorno futuro) de observaciones
+    consecutivas no comparten retornos.  ``correlation`` es ``"pearson"`` o
+    ``"spearman"`` (Pearson sobre rangos).  Si quedan menos de tres
+    observaciones o alguna serie tiene varianza nula, devuelve ``NaN``.
 
     ``cumsum`` es la suma acumulada de los retornos con un cero inicial
     (``len(cumsum) = n + 1``), lo que evita recalcular el *rolling* en cada
     réplica del bootstrap.
     """
     n = cumsum.size - 1
-    n_valid = n - 2 * h
-    if n_valid < 3:
+    if n - 2 * h < 3:
         return float("nan")
     momentum = cumsum[h : n - h] - cumsum[0 : n - 2 * h]
     fwd = cumsum[2 * h + 1 : n + 1] - cumsum[h + 1 : n - h + 1]
-    m_c = momentum - momentum.mean()
-    f_c = fwd - fwd.mean()
-    s_mm = float(np.dot(m_c, m_c))
-    s_ff = float(np.dot(f_c, f_c))
-    if s_mm <= 0.0 or s_ff <= 0.0:
+    if not overlap:
+        momentum = momentum[::h]
+        fwd = fwd[::h]
+    if momentum.size < 3:
         return float("nan")
-    s_mf = float(np.dot(m_c, f_c))
-    return s_mf / np.sqrt(s_mm * s_ff)
+    if correlation == "spearman":
+        momentum = stats.rankdata(momentum)
+        fwd = stats.rankdata(fwd)
+    return _pearson_1d(momentum, fwd)
 
 
 def bootstrap_momentum_forward_correlation(
@@ -413,13 +433,16 @@ def bootstrap_momentum_forward_correlation(
     n_bootstrap: int = 1000,
     alpha: float = 0.05,
     seed: int | None = None,
+    correlation: str = "pearson",
+    overlap: bool = True,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Correlación momentum–retorno futuro en ventana simétrica con banda nula.
 
     Para cada media ventana ``h`` (la ventana simétrica es ``τ = 2h``) se
-    calcula la correlación de Pearson entre el momentum pasado
+    calcula la correlación (Pearson o Spearman) entre el momentum pasado
     (``t-h..t-1``) y el retorno futuro (``t+1..t+h``): las dos ventanas son
-    disjuntas, así que no hay look-ahead.
+    disjuntas, así que no hay look-ahead.  Con ``overlap=False`` se usa una
+    observación de cada ``h`` días.
 
     La banda del ``1 - alpha`` se obtiene con un bootstrap **i.i.d.** sobre los
     log-retornos: cada réplica remuestrea observaciones individuales con
@@ -443,6 +466,12 @@ def bootstrap_momentum_forward_correlation(
     seed : int, opcional
         Semilla del generador aleatorio; por defecto usa
         :data:`thesis.config.SEED`.
+    correlation : {"pearson", "spearman"}
+        Coeficiente de correlación (por defecto Pearson).
+    overlap : bool
+        ``True`` (por defecto) usa todos los días ``t`` (ventanas solapadas
+        entre observaciones consecutivas); ``False`` submuestrea con paso
+        ``h`` para que las ventanas de observaciones sucesivas no se solapen.
 
     Devuelve
     --------
@@ -457,6 +486,10 @@ def bootstrap_momentum_forward_correlation(
         raise ValueError("n_bootstrap debe ser >= 1")
     if not 0.0 < alpha < 1.0:
         raise ValueError("alpha debe estar entre 0 y 1")
+    if correlation not in ("pearson", "spearman"):
+        raise ValueError(
+            f"Correlación desconocida '{correlation}'. Usa 'spearman' o 'pearson'."
+        )
 
     n = values.size
     rng = np.random.default_rng(SEED if seed is None else seed)
@@ -464,14 +497,18 @@ def bootstrap_momentum_forward_correlation(
     point = np.full(windows.size, np.nan)
     cumsum = _cumsum_with_zero(values)
     for j, h in enumerate(windows):
-        point[j] = _symmetric_window_correlation(cumsum, int(h))
+        point[j] = _symmetric_window_correlation(
+            cumsum, int(h), correlation, overlap
+        )
 
     boot = np.full((n_bootstrap, windows.size), np.nan)
     for b in range(n_bootstrap):
         idx = rng.integers(0, n, size=n)
         cumsum_b = _cumsum_with_zero(values[idx])
         for j, h in enumerate(windows):
-            boot[b, j] = _symmetric_window_correlation(cumsum_b, int(h))
+            boot[b, j] = _symmetric_window_correlation(
+                cumsum_b, int(h), correlation, overlap
+            )
 
     median = np.full(windows.size, np.nan)
     ci_low = np.full(windows.size, np.nan)
